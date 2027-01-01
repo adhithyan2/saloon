@@ -27,14 +27,14 @@ function loadVapidKeys() {
 }
 
 const vapid = loadVapidKeys();
-const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:admin@queuebook.app';
+const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:admin@example.com';
 
 webPush.setVapidDetails(vapidSubject, vapid.publicKey, vapid.privateKey);
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
-const ANDROID_CHANNEL_DEFAULT = 'queuebook-default';
-const ANDROID_CHANNEL_QUIET = 'queuebook-quiet';
+const ANDROID_CHANNEL_DEFAULT = 'salon-default';
+const ANDROID_CHANNEL_QUIET = 'salon-quiet';
 
 function isExpoToken(token) {
   return /^(ExponentPushToken|ExpoPushToken)\[/.test(String(token).trim());
@@ -131,8 +131,8 @@ async function sendWebPush(subscriptions, { title, body, data }) {
  *
  * The Android channel is chosen from the user's vibration preference so the
  * native tray notification honors it even when the app is not running:
- *   - ON  -> queuebook-default (vibrates)
- *   - OFF -> queuebook-quiet   (sound only, no vibration)
+ *   - ON  -> salon-default (vibrates)
+ *   - OFF -> salon-quiet   (sound only, no vibration)
  */
 async function sendUserPush(user, { title, body, data }) {
   const tokens = user?.pushTokens || [];

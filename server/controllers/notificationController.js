@@ -53,8 +53,8 @@ exports.sendTestPush = async (req, res, next) => {
     }
 
     const result = await sendUserPush(req.user, {
-      title: 'QueueBook test',
-      body: 'This is a test push notification from QueueBook. Vibration follows your notification preference.',
+      title: 'Salon test',
+      body: 'This is a test push notification from the salon. Vibration follows your notification preference.',
       data: { type: 'test_push' },
     });
 
@@ -114,7 +114,7 @@ exports.markAllRead = async (req, res, next) => {
 exports.getMessageLogs = async (req, res, next) => {
   try {
     let filter = {};
-    if (req.user.role === 'business') {
+    if (req.user.role === 'owner') {
       const business = await Business.findOne({ owner: req.user._id });
       if (!business) {
         return res.json({ logs: [], message: 'No business profile yet' });
@@ -138,7 +138,7 @@ exports.getMessageLogs = async (req, res, next) => {
 exports.testPush = async (req, res, next) => {
   try {
     const result = await sendUserPush(req.user, {
-      title: 'QueueBook Test',
+      title: 'Salon Test',
       body: 'Push notifications are working! You will receive alerts when your queue position updates.',
       data: { type: 'test' },
     });

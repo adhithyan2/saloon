@@ -256,7 +256,7 @@ const rupees = (paise) => (Number(paise || 0) / 100).toFixed(2);
 
 function salesCsv(report, { from, to }) {
   const rows = [
-    ['QueueBook sales report', `${from} to ${to}`],
+    ['Salon sales report', `${from} to ${to}`],
     ['Sales collected (bill payments - refunds) INR', rupees(report.salesCollectedPaise)],
     ['Bill payments INR', rupees(report.billPaymentsPaise)],
     ['Advances received INR', rupees(report.advancesReceivedPaise)],
@@ -296,7 +296,7 @@ function expensesCsv(expenses = []) {
 
 function plCsv(pl, { month }) {
   const rows = [
-    ['QueueBook monthly P&L', month],
+    ['Salon monthly P&L', month],
     ['Sales collected INR', rupees(pl.salesCollectedPaise)],
     ['Advances received INR', rupees(pl.advancesReceivedPaise)],
     ['Billed INR', rupees(pl.billedPaise)],

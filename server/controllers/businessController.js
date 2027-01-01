@@ -7,10 +7,13 @@ const { createQueueEntry } = require('../services/tokenService');
 const { snapshotFromService, queueSnapshotFromAppointment } = require('../services/snapshotService');
 const { notifyUser, createInAppNotification } = require('../services/notificationService');
 const { emitToBusiness, broadcastQueueRefresh } = require('../socket/queueHandler');
-const { getCrowdAnalytics } = require('../services/crowdAnalyticsService');
 const { pickAvailableStaff, staffOffersService } = require('../services/availabilityService');
 const CustomerProfile = require('../models/CustomerProfile');
 const Product = require('../models/Product');
+const Bill = require('../models/Bill');
+const Payment = require('../models/Payment');
+const Expense = require('../models/Expense');
+const { parseMonth, salesReport, monthlyPL } = require('../services/reportService');
 const { isLowStock } = require('../services/inventoryService');
 const {
   orderQueue, orderWaiting, queuePolicyOf, tokenLabel, decorateEntry,
@@ -20,6 +23,10 @@ const {
 const { appointmentDateTimeIST, timeToMinutes } = require('../utils/helpers');
 const { rupeesToPaise } = require('../utils/money');
 const { recomputeProfileSafe } = require('../services/customerService');
+const { loadGuestTracking } = require('../services/trackingService');
+const {
+  resolveStyleInput, styleSnapshot, styleView, matchServiceForStyle, resolveCustomerPhotoInput,
+} = require('../config/haircutStyles');
 
 // Phase 3 late check-in: arrived after slot + grace period.
 function lateInfo(appointment, business, now = new Date()) {
@@ -38,6 +45,22 @@ async function bumpProfile(profileId) {
   await recomputeProfileSafe(profileId);
 }
 
+// Guests have no account: SMS/WhatsApp goes to the booking phone on the
+// queue entry. Legacy registered entries keep their user recipient.
+function notifyRecipient(queue) {
+  if (queue?.user && (queue.user.phone || queue.user._id)) return queue.user;
+  const phone = normalizePhone(queue?.phone);
+  if (phone) return { phone: `+91${phone}` };
+  return queue?.user || null;
+}
+
+/**
+ * "1 person ahead" notification: after every queue movement, the guest
+ * who now has exactly one active entry ahead of them (merge-policy
+ * order, today's queue) is notified once per turn — SMS/WhatsApp to
+ * their booking phone, plus the live guest-tracking socket event from
+ * broadcastQueueRefresh. oneAheadNotifiedAt prevents repeat sends.
+ */
 async function notifyUpcomingUsers(businessId, businessName, avgServiceTime, limit = 2, businessDoc = null) {
   const { start, end } = getTodayRange();
   const business = businessDoc || await Business.findById(businessId)
@@ -45,7 +68,7 @@ async function notifyUpcomingUsers(businessId, businessName, avgServiceTime, lim
   let rowsQuery = Queue.find({
     business: businessId,
     queueDate: { $gte: start, $lte: end },
-    status: 'waiting',
+    status: { $in: ['waiting', 'called', 'in_service'] },
   });
   if (rowsQuery && typeof rowsQuery.populate === 'function') {
     rowsQuery = rowsQuery.populate('user', 'name email phone phoneVerified');
@@ -54,28 +77,113 @@ async function notifyUpcomingUsers(businessId, businessName, avgServiceTime, lim
     }
   }
   if (rowsQuery && typeof rowsQuery.sort === 'function') rowsQuery = rowsQuery.sort({ tokenNumber: 1 });
-  if (rowsQuery && typeof rowsQuery.limit === 'function') rowsQuery = rowsQuery.limit(50);
+  if (rowsQuery && typeof rowsQuery.limit === 'function') rowsQuery = rowsQuery.limit(200);
   const rows = await rowsQuery;
-  // Phase 3: notify in merge-policy order, not raw token order.
-  const upcoming = orderWaiting(Array.isArray(rows) ? rows : [], queuePolicyOf(business), {
+  const ordered = orderQueue(Array.isArray(rows) ? rows : [], queuePolicyOf(business), {
     gracePeriodMin: business?.appointmentSettings?.gracePeriodMin,
-  }).slice(0, limit);
+  });
 
-  for (const [index, q] of upcoming.entries()) {
+  for (const [index, q] of ordered.entries()) {
+    if (q.status !== 'waiting' || index !== 1 || q.oneAheadNotifiedAt) continue;
+    q.oneAheadNotifiedAt = new Date();
+    if (typeof q.save === 'function') await q.save().catch(() => null);
     await notifyUser({
-      user: q.user,
+      user: notifyRecipient(q),
       business: businessId,
       queue: q,
-      type: index === 0 ? 'turn_coming' : 'position_update',
-      templateData: index === 0
-        ? { businessName, minutes: Math.max(2, avgServiceTime || 5) }
-        : {
-            businessName,
-            peopleAhead: index,
-            waitTime: index * (avgServiceTime || 5),
-          },
+      type: 'one_ahead',
+      templateData: { businessName },
     });
   }
+}
+
+
+/**
+ * Owner dashboard money snapshot (all integer paise, IST boundaries,
+ * same sales basis as reports: collected = verified bill payments -
+ * refunds; advances are cash-in shown separately; byMethod net =
+ * bill payments + advances - refunds for that method).
+ */
+async function dashboardAmounts(businessId, todayStart, todayEnd) {
+  const month = parseMonth({});
+  const range = { $gte: month.start, $lte: month.end };
+  const [payments, bills, expenses, openDues] = await Promise.all([
+    Payment.find({ business: businessId, createdAt: range }).then((r) => r || []),
+    Bill.find({ business: businessId, createdAt: range }).then((r) => r || []),
+    Expense.find({ business: businessId, date: range }).then((r) => r || []),
+    Bill.find({
+      business: businessId,
+      balanceDuePaise: { $gt: 0 },
+      status: { $in: ['draft', 'partial'] },
+    }).then((r) => r || []),
+  ]);
+  // Bills referenced by period payments but created earlier (dues collected).
+  const known = new Set(bills.map((b) => String(b._id)));
+  const extraIds = [...new Set(payments.map((pay) => pay.bill).filter(Boolean).map(String))]
+    .filter((id) => !known.has(id));
+  if (extraIds.length) {
+    const extra = (await Bill.find({ business: businessId, _id: { $in: extraIds } })) || [];
+    bills.push(...extra);
+  }
+
+  const today = salesReport({ payments, bills, start: todayStart, end: todayEnd });
+  const pl = monthlyPL({ payments, bills, expenses, start: month.start, end: month.end });
+  const methodNet = (m) => today.byMethod[m]?.netPaise || 0;
+  return {
+    today: {
+      date: istDateKey(),
+      collectedPaise: today.salesCollectedPaise,
+      salesCollectedPaise: today.salesCollectedPaise,
+      totalCollectedPaise: today.totalCollectedPaise,
+      cashPaise: methodNet('cash'),
+      upiPaise: methodNet('upi'),
+      cardPaise: methodNet('card'),
+      otherPaise: methodNet('other'),
+      byMethod: today.byMethod,
+      billsCount: today.billsCount,
+      billedPaise: today.billedPaise,
+      refundsPaise: today.refundsPaise,
+      advancesReceivedPaise: today.advancesReceivedPaise,
+      duesCollectedPaise: today.duesCollectedPaise,
+      duesOutstandingPaise: openDues.reduce((sum, b) => sum + (b.balanceDuePaise || 0), 0),
+      duesCount: openDues.length,
+    },
+    month: {
+      month: month.month,
+      collectedPaise: pl.salesCollectedPaise,
+      salesCollectedPaise: pl.salesCollectedPaise,
+      totalCollectedPaise: pl.salesCollectedPaise + pl.advancesReceivedPaise,
+      billedPaise: pl.billedPaise,
+      billsCount: pl.billsCount,
+      advancesReceivedPaise: pl.advancesReceivedPaise,
+      expensesPaise: pl.expensesPaise,
+      profitPaise: pl.profitPaise,
+      cashProfitPaise: pl.cashProfitPaise,
+    },
+  };
+}
+
+async function dashboardRegularCustomers(businessId) {
+  let query = CustomerProfile.find({ business: businessId, visitCount: { $gt: 0 } });
+  if (query && typeof query.sort === 'function') {
+    query = query.sort({ visitCount: -1, totalSpendPaise: -1 });
+  }
+  if (query && typeof query.limit === 'function') query = query.limit(10);
+  const rows = (await query) || [];
+  return [...rows]
+    .sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0)
+      || (b.totalSpendPaise || 0) - (a.totalSpendPaise || 0))
+    .slice(0, 10)
+    .map((c) => ({
+      _id: c._id,
+      id: c._id,
+      name: c.name,
+      phone: c.phone || '',
+      visitCount: c.visitCount || 0,
+      totalSpendPaise: c.totalSpendPaise || 0,
+      lastVisitAt: c.lastVisitAt || null,
+      tags: c.tags || [],
+    }));
 }
 
 exports.getDashboard = async (req, res, next) => {
@@ -93,7 +201,7 @@ exports.getDashboard = async (req, res, next) => {
       status: { $ne: 'cancelled' },
     })
       .populate('user', 'name email phone')
-      .populate('appointment', 'service timeSlot date')
+      .populate('appointment', 'service timeSlot date styleId styleName styleImage customerPhotoUrl')
       .sort({ tokenNumber: 1 });
     // Phase 3: one shared merge-policy ordering + token labels / WhatsApp.
     const todayQueue = orderQueue(rawQueue, queuePolicyOf(business), {
@@ -129,6 +237,7 @@ exports.getDashboard = async (req, res, next) => {
           : { late: Boolean(plain.checkedInLate), lateByMin: plain.lateByMin || 0 };
         return {
           ...plain,
+          style: styleView(plain),
           late: late.late,
           lateByMin: late.lateByMin,
           tokenLabel: tokenLabel(business, plain.tokenNumber),
@@ -147,6 +256,16 @@ exports.getDashboard = async (req, res, next) => {
         }));
     } catch { lowStock = []; }
 
+    // Owner money + regulars snapshot; never blocks the live queue view.
+    let amounts = null;
+    try { amounts = await dashboardAmounts(business._id, start, end); } catch { amounts = null; }
+    let regularCustomers = [];
+    try { regularCustomers = await dashboardRegularCustomers(business._id); } catch { regularCustomers = []; }
+
+    const nowServing = todayQueue.find((q) => q.status === 'in_service')
+      || todayQueue.find((q) => q.status === 'called')
+      || null;
+
     // upcomingAppointments alias: older client builds read that name.
     res.json({
       lowStock,
@@ -155,6 +274,29 @@ exports.getDashboard = async (req, res, next) => {
       stats,
       todayAppointments,
       upcomingAppointments: todayAppointments,
+      bookingsToday: todayAppointments,
+      bookingsTodayCount: todayAppointments.length,
+      amounts,
+      // Flat alias of amounts for dashboard money cards.
+      money: amounts ? {
+        todayCollectedPaise: amounts.today.collectedPaise,
+        cashPaise: amounts.today.cashPaise,
+        upiPaise: amounts.today.upiPaise,
+        duesPaise: amounts.today.duesOutstandingPaise,
+        billsCount: amounts.today.billsCount,
+        monthCollectedPaise: amounts.month.collectedPaise,
+        monthProfitPaise: amounts.month.profitPaise,
+      } : null,
+      regularCustomers,
+      liveQueue: {
+        waiting: stats.waiting,
+        called: stats.called,
+        inService: stats.inService,
+        completed: stats.completed,
+        total: stats.total,
+        queuePaused: Boolean(business.queueSettings?.isPaused),
+        nowServingTokenLabel: nowServing?.tokenLabel || null,
+      },
       queuePaused: Boolean(business.queueSettings?.isPaused),
       queueMergePolicy: queuePolicyOf(business),
     });
@@ -165,25 +307,20 @@ exports.getDashboard = async (req, res, next) => {
 
 exports.callNext = async (req, res, next) => {
   try {
-    // Route runs requireBusinessAccess: owner claims salon-wide, a barber
-    // claims only their own queue. Fall back to owner lookup for direct calls.
+    // Route runs requireBusinessAccess (owner-only). Fall back to owner
+    // lookup for direct calls.
     const business = req.business || await Business.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
-    }
-    if (business.approvalStatus !== 'approved') {
-      return res.status(403).json({ message: 'Business must be approved before managing the queue' });
     }
     if (business.queueSettings?.isPaused) {
       return res.status(423).json({ message: 'The queue is paused. Resume it to call the next customer.' });
     }
 
     // Phase 3 atomic claim: concurrent call-next can never claim the same
-    // customer (findOneAndUpdate on status waiting -> called).
-    const claimed = await claimNextQueueEntry({
-      business,
-      staffId: req.user.role === 'staff' ? req.user.staffId : null,
-    });
+    // customer (findOneAndUpdate on status waiting -> called). Owner
+    // claims salon-wide; barbers have no login.
+    const claimed = await claimNextQueueEntry({ business, staffId: null });
     if (!claimed) {
       return res.status(404).json({ message: 'No one in queue' });
     }
@@ -194,7 +331,7 @@ exports.callNext = async (req, res, next) => {
     } catch { populated = claimed; }
 
     await notifyUser({
-      user: populated.user,
+      user: notifyRecipient(populated),
       business,
       queue: populated,
       appointment: populated.appointment,
@@ -297,7 +434,7 @@ exports.skipCustomer = async (req, res, next) => {
     }
 
     await notifyUser({
-      user: queue.user,
+      user: notifyRecipient(queue),
       business,
       queue,
       appointment: queue.appointment,
@@ -359,10 +496,12 @@ exports.requeueCustomer = async (req, res, next) => {
     queue.skippedAt = null;
     queue.noShowAt = null;
     queue.requeueCount = (queue.requeueCount || 0) + 1;
+    queue.oneAheadNotifiedAt = null;
     await queue.save();
     if (queue.appointment) {
       await Appointment.findByIdAndUpdate(queue.appointment, { status: 'checked_in', noShowAt: null });
     }
+    await notifyUpcomingUsers(business._id, business.name, business.avgServiceTime, 2, business);
     await broadcastQueueRefresh(business._id);
     res.json({ queue: decorateEntry(queue, business) });
   } catch (error) { next(error); }
@@ -386,7 +525,7 @@ exports.markQueueNoShow = async (req, res, next) => {
     }
     await bumpProfile(queue.customerProfile, { noShowCount: 1 });
     await notifyUser({
-      user: queue.user,
+      user: notifyRecipient(queue),
       business,
       queue,
       appointment: queue.appointment,
@@ -425,7 +564,7 @@ exports.completeAppointment = async (req, res, next) => {
       : null;
     if (typeof paid === 'boolean') {
       queue.paymentStatus = paid ? 'paid' : 'unpaid';
-      queue.paymentMethod = String(method || (paid ? 'pay_at_business' : '')).trim();
+      queue.paymentMethod = String(method || (paid ? 'pay_at_salon' : '')).trim();
       queue.paidAt = paid ? new Date() : undefined;
     }
     await queue.save();
@@ -451,7 +590,7 @@ exports.completeAppointment = async (req, res, next) => {
 
     await bumpProfile(queue.customerProfile, { visitCount: 1 }, { lastVisitAt: queue.completedAt });
     await notifyUser({
-      user: queue.user,
+      user: notifyRecipient(queue),
       business,
       queue,
       appointment: queue.appointment,
@@ -475,13 +614,18 @@ exports.addWalkIn = async (req, res, next) => {
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
     }
-    if (business.approvalStatus !== 'approved') {
-      return res.status(403).json({ message: 'Business must be approved before managing the queue' });
-    }
 
     // Phase 3 walk-in v2: phone/service/barber/price + customer-profile
     // link. Old clients sending only { name } keep working unchanged.
+    // Optional styleId (haircut-style catalogue) is validated and
+    // snapshotted onto the queue entry, same as guest booking; with no
+    // serviceId the style's matched salon service is used.
     const { name, phone, serviceId, staffId, price, pricePaise } = req.body || {};
+    const styleCheck = resolveStyleInput(req.body || {});
+    if (styleCheck.error) return res.status(400).json({ message: styleCheck.error });
+    const style = styleCheck.style;
+    const photoCheck = resolveCustomerPhotoInput(req.body || {});
+    if (photoCheck.error) return res.status(400).json({ message: photoCheck.error });
     const walkInName = String(name || '').trim() || 'Walk-in';
     let normalizedPhone = '';
     if (phone !== undefined && String(phone).trim() !== '') {
@@ -495,6 +639,8 @@ exports.addWalkIn = async (req, res, next) => {
       walkInService = (business.services || []).find((sv) => String(sv._id) === String(serviceId)) || null;
       if (!walkInService) return res.status(400).json({ message: 'Service not found for this business' });
       if (walkInService.isAvailable === false) return res.status(400).json({ message: 'This service is not available' });
+    } else if (style) {
+      walkInService = matchServiceForStyle(style, business.services || []);
     }
     // Barber: explicit staffId, 'any' (least-loaded qualified barber), or
     // omitted (unassigned — owner routes later, legacy behaviour).
@@ -570,6 +716,8 @@ exports.addWalkIn = async (req, res, next) => {
       customerProfile: profile?._id || null,
       source: 'walkin',
       ...snapshot,
+      ...styleSnapshot(style),
+      customerPhotoUrl: photoCheck.customerPhotoUrl,
       staffId: barber?._id || null,
       staffName: barber?.name || '',
       queueDate: start,
@@ -579,7 +727,23 @@ exports.addWalkIn = async (req, res, next) => {
     });
 
     await broadcastQueueRefresh(business._id);
-    res.status(201).json({ queue: decorateEntry(queue, business) });
+    const tracking = normalizedPhone
+      ? await loadGuestTracking(queue._id, normalizedPhone).catch(() => null)
+      : null;
+    res.status(201).json({
+      queue: decorateEntry(queue, business),
+      style: styleView(queue),
+      tracking,
+      aheadCount: tracking?.aheadCount ?? waitingCount,
+      trackingUrl: normalizedPhone ? `/track/${queue._id}?phone=${normalizedPhone}` : null,
+      customer: profile ? {
+        profileId: profile._id,
+        name: profile.name,
+        phone: normalizedPhone,
+        isRegular: (profile.visitCount || 0) > 0,
+        visitCount: profile.visitCount || 0,
+      } : null,
+    });
   } catch (error) {
     next(error);
   }
@@ -590,9 +754,6 @@ exports.approveCheckin = async (req, res, next) => {
     const business = await Business.findOne({ owner: req.user._id });
     if (!business) {
       return res.status(404).json({ message: 'Business not found' });
-    }
-    if (business.approvalStatus !== 'approved') {
-      return res.status(403).json({ message: 'Business must be approved before managing the queue' });
     }
 
     const appointment = await Appointment.findById(req.params.id);
@@ -787,7 +948,7 @@ exports.getProfile = async (req, res, next) => {
 
 exports.createOrUpdateProfile = async (req, res, next) => {
   try {
-    const { name, description, category, subcategory, address, city, state, pincode, website, logo, coverImage, phone, email, services, timeSlots, openingHours, avgServiceTime, location, queueSettings, payments, facilities, gallery, staff, appointmentSettings, settings } = req.body;
+    const { name, description, address, city, state, pincode, website, logo, coverImage, phone, email, services, timeSlots, openingHours, avgServiceTime, location, queueSettings, payments, facilities, gallery, staff, appointmentSettings, settings } = req.body;
     const settingsCheck = validateSettingsPayload(settings);
     if (settingsCheck.error) return res.status(400).json({ message: settingsCheck.error });
     const queueSettingsCheck = validateQueueSettingsPayload(queueSettings);
@@ -815,9 +976,7 @@ exports.createOrUpdateProfile = async (req, res, next) => {
     if (business) {
       business.name = name || business.name;
       business.description = description ?? business.description;
-      business.category = category || business.category;
       business.address = address ?? business.address;
-      business.subcategory = subcategory ?? business.subcategory;
       business.city = city ?? business.city;
       business.state = state ?? business.state;
       business.pincode = pincode ?? business.pincode;
@@ -845,7 +1004,7 @@ exports.createOrUpdateProfile = async (req, res, next) => {
 
     business = await Business.create({
       owner: req.user._id,
-      name, description, category, subcategory, address, city, state, pincode, website, logo, coverImage, phone, email,
+      name, description, address, city, state, pincode, website, logo, coverImage, phone, email,
       services: services || [],
       timeSlots: timeSlots || derivedTimeSlots || { open: '09:00', close: '17:00', interval: 30 },
       openingHours: openingHours || [],
@@ -858,7 +1017,6 @@ exports.createOrUpdateProfile = async (req, res, next) => {
       staff: staff || [],
       appointmentSettings: appointmentSettings || {},
       settings: settingsCheck.value || {},
-      approvalStatus: 'pending',
     });
 
     res.status(201).json({ business, message: 'Business created' });
@@ -867,39 +1025,6 @@ exports.createOrUpdateProfile = async (req, res, next) => {
   }
 };
 
-exports.getAnalytics = async (req, res, next) => {
-  try {
-    const business = await Business.findOne({ owner: req.user._id });
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
-
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    sevenDaysAgo.setHours(0, 0, 0, 0);
-
-    const weeklyData = await Queue.aggregate([
-      {
-        $match: {
-          business: business._id,
-          queueDate: { $gte: sevenDaysAgo },
-        },
-      },
-      {
-        $group: {
-          _id: { $dateToString: { format: '%Y-%m-%d', date: '$queueDate' } },
-          count: { $sum: 1 },
-          completed: { $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] } },
-        },
-      },
-      { $sort: { _id: 1 } },
-    ]);
-
-    res.json({ analytics: weeklyData });
-  } catch (error) {
-    next(error);
-  }
-};
 
 // ---------------------------------------------------------------------------
 // Phase 0: service / staff subdocument CRUD (the Profile UI already called
@@ -1230,13 +1355,5 @@ exports.markNoShow = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
-exports.getCrowdAnalytics = async (req, res, next) => {
-  try {
-    const business = await Business.findOne({ owner: req.user._id });
-    if (!business) return res.status(404).json({ message: 'Business not found' });
-    const crowd = await getCrowdAnalytics(business);
-    res.json(crowd);
-  } catch (error) { next(error); }
-};
 
 exports.__test = { validateServicePayload, validateStaffPayload, validateSettingsPayload, validateAvailability, validateQueueSettingsPayload, lateInfo };

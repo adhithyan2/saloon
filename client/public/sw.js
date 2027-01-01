@@ -3,17 +3,17 @@ self.addEventListener('push', (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch (err) {
-    payload = { title: 'QueueBook', body: event.data ? event.data.text() : '' };
+    payload = { title: "Men's Salon", body: event.data ? event.data.text() : '' };
   }
 
-  const { title = 'QueueBook', body = '', data = {}, icon = '/queuebook-logo.png', badge = '/favicon.png' } = payload;
+  const { title = "Men's Salon", body = '', data = {}, icon = '/favicon.svg', badge = '/favicon.svg' } = payload;
 
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon,
       badge,
-      tag: data.queue || data.type || 'queuebook',
+      tag: data.queue || data.type || 'salon',
       renotify: true,
       data,
     })

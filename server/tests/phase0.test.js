@@ -34,11 +34,6 @@ stubModule('socket/queueHandler.js', {
   emitToUser: () => {},
   broadcastQueueRefresh: async () => {},
 });
-stubModule('services/crowdAnalyticsService.js', {
-  getCrowdAnalytics: async () => ({ source: 'insufficient', hourly: [], daily: [], peakHour: null }),
-  buildBestTimes: async () => ({ best: [] }),
-  getExpectedQueue: async () => ({ expectedQueue: 0 }),
-});
 
 const { nextTokenNumber, createQueueEntry } = require('../services/tokenService');
 const helpers = require('../utils/helpers');
@@ -254,7 +249,7 @@ test('complete with paid flag persists on queue + appointment', async () => {
   assert.equal(apptDoc.amount, 150);
 });
 
-test('payment submit -> verify persists paid state', async () => {
+test('owner advance verify persists paid state (guests pay at salon, no customer pay endpoint)', async () => {
   const business = {
     _id: 'biz-own', name: 'Own Salon', services: [{ name: 'Haircut', price: 200 }],
     payments: { requirePayment: true, advanceAmount: 100, advanceType: 'fixed', paymentMode: 'both' },
@@ -263,39 +258,21 @@ test('payment submit -> verify persists paid state', async () => {
   Business.findOne = async () => business;
   Business.findById = () => ({ select: async () => business });
   const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+  // A pending advance awaiting owner verification (legacy/manual UPI).
   const apptDoc = {
-    _id: 'appt1', user: 'cust1', business: 'biz-own', service: 'Haircut',
+    _id: 'appt1', user: null, customerName: 'Guest', customerPhone: '9876543210',
+    business: 'biz-own', service: 'Haircut',
     date: future, timeSlot: '10:00', status: 'confirmed', bookingType: 'advance',
-    paymentStatus: 'none', amount: 0, advanceAmount: 100,
+    paymentStatus: 'pending', paymentTransactionId: 'TXN123', amount: 0, advanceAmount: 100,
     async save() { return this; },
   };
   Appointment.findById = async () => apptDoc;
+  assert.equal(paymentController.payAppointment, undefined, 'no customer payment endpoint');
+  assert.equal(paymentController.getAppointmentPayment, undefined);
 
-  let res = fakeRes();
-  await paymentController.payAppointment(
-    { user: { _id: 'cust1' }, params: { id: 'appt1' }, body: { method: 'upi', transactionId: 'TXN123' } },
-    res,
-    (e) => { throw e; }
-  );
-  assert.equal(apptDoc.paymentStatus, 'pending');
-  assert.equal(apptDoc.paymentTransactionId, 'TXN123');
-
-  // Online-only business cannot be bypassed with pay-at-business.
-  business.payments.paymentMode = 'online';
-  apptDoc.paymentStatus = 'none';
-  res = fakeRes();
-  await paymentController.payAppointment(
-    { user: { _id: 'cust1' }, params: { id: 'appt1' }, body: { method: 'pay_at_business' } },
-    res,
-    (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 400);
-  business.payments.paymentMode = 'both';
-  apptDoc.paymentStatus = 'pending';
-
-  res = fakeRes();
+  const res = fakeRes();
   await paymentController.verifyAppointmentPayment(
-    { user: { _id: 'owner1' }, params: { id: 'appt1' }, body: { status: 'paid' } },
+    { user: { _id: 'owner1', role: 'owner' }, params: { id: 'appt1' }, body: { status: 'paid' } },
     res,
     (e) => { throw e; }
   );
@@ -351,15 +328,6 @@ test('service + staff CRUD through controller API', async () => {
   assert.equal(res.statusCode, 400);
 });
 
-test('crowd analytics endpoint returns data (analytics page loads)', async () => {
-  Business.findOne = async () => ({ _id: 'biz-own', name: 'Salon' });
-  const res = fakeRes();
-  await businessController.getCrowdAnalytics(
-    { user: { _id: 'owner1' } }, res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 200);
-  assert.ok(Array.isArray(res.body.hourly));
-});
 
 test('reminder is claimed atomically and sent once', async () => {
   const { getTodayRange, nowMinutesIST, minutesToTime } = helpers;

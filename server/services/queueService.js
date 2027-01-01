@@ -1,6 +1,7 @@
 const Queue = require('../models/Queue');
 const CustomerProfile = require('../models/CustomerProfile');
-const { getTodayRange, appointmentDateTimeIST } = require('../utils/helpers');
+const { getTodayRange, dayRangeForDateKey, istDateKey, appointmentDateTimeIST } = require('../utils/helpers');
+const { styleView } = require('../config/haircutStyles');
 
 /**
  * Phase 3 unified-queue core: one ordering implementation shared by the
@@ -165,6 +166,13 @@ function decorateEntry(entry, business) {
   const phone = plain.phone || plain.user?.phone || '';
   return {
     ...plain,
+    // Haircut-style snapshot, normalised for legacy entries that
+    // predate styles (flat fields + nested view for the owner queue).
+    styleId: plain.styleId || plain.appointment?.styleId || '',
+    styleName: plain.styleName || plain.appointment?.styleName || '',
+    styleImage: plain.styleImage || plain.appointment?.styleImage || '',
+    style: styleView(plain, plain.appointment),
+    customerPhotoUrl: plain.customerPhotoUrl || plain.appointment?.customerPhotoUrl || '',
     tokenLabel: label,
     whatsappLink: whatsappTokenLink({
       phone,
@@ -184,12 +192,16 @@ function decorateEntry(entry, business) {
  * Note: count-then-create is not atomic across concurrent requests; the
  * caps are salon guardrails, and the token counter itself stays atomic.
  */
-async function checkQueueEntryAllowed({ business, identity = {}, QueueModel = Queue, skipDailyCap = false } = {}) {
+async function checkQueueEntryAllowed({ business, identity = {}, QueueModel = Queue, skipDailyCap = false, dateKey } = {}) {
   const settings = business?.queueSettings || {};
-  if (settings.isPaused) {
+  // Guest slot bookings may target a future date: caps then apply to that
+  // date's queue, and pausing today's live queue does not block booking a
+  // future slot. No dateKey = today (walk-ins, check-ins, requeue).
+  const isToday = !dateKey || dateKey === istDateKey();
+  if (settings.isPaused && isToday) {
     return { ok: false, status: 423, message: 'The queue is paused right now. Please try again shortly.' };
   }
-  const { start, end } = getTodayRange();
+  const { start, end } = dateKey ? dayRangeForDateKey(dateKey) : getTodayRange();
   const maxDaily = Number(settings.maxDailyTokens);
   if (!skipDailyCap && Number.isFinite(maxDaily) && maxDaily > 0) {
     const issuedToday = await QueueModel.countDocuments({
@@ -197,7 +209,7 @@ async function checkQueueEntryAllowed({ business, identity = {}, QueueModel = Qu
       queueDate: { $gte: start, $lte: end },
     });
     if (issuedToday >= maxDaily) {
-      return { ok: false, status: 409, message: 'Today\'s token limit is reached. Please book an appointment instead.' };
+      return { ok: false, status: 409, message: isToday ? 'Today\'s token limit is reached. Please book an appointment instead.' : 'The token limit for this date is reached. Please pick another date.' };
     }
   }
   const maxPerCustomer = Number(settings.maxQueuePerCustomer);

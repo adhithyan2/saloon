@@ -126,7 +126,7 @@ const salon = (overrides = {}) => ({
   save: async function save() { return this; },
   ...overrides,
 });
-const owner = { _id: 'owner1', role: 'business' };
+const owner = { _id: 'owner1', role: 'owner' };
 const haircut = [{ kind: 'service', refId: 'svc-haircut', name: 'Haircut', qty: 1 }];
 
 test('totals: paise-exact tax + discount (amount and percent)', () => {
@@ -307,7 +307,7 @@ test('standalone product item bills at sale price and decrements stock (Phase 6)
   assert.equal(stores.products[0].stockQty, 8); // Phase 6: sale decrements stock
 });
 
-test('controller: queue complete+bill once, duplicate 409, barber scope, cross-business 403', async () => {
+test('controller: queue complete+bill once, duplicate 409, cross-business 403', async () => {
   freshStores();
   const business = salon();
   CustomerProfile.findById = async () => null; // Phase 5 recompute no-ops
@@ -321,15 +321,15 @@ test('controller: queue complete+bill once, duplicate 409, barber scope, cross-b
     startedAt: new Date(Date.now() - 20 * 60000), bill: null,
     save: async function save() { return this; },
   };
-  const barberReq = (body = {}) => ({
-    user: { _id: 'barber1', role: 'staff', staffId: 'staff-arun', business: 'biz1' },
-    business, queueEntry: queueDoc, staffMember: business.staff[0],
+  const ownerReq = (body = {}) => ({
+    user: { _id: 'owner1', role: 'owner' },
+    business, queueEntry: queueDoc,
     params: { id: 'q1' }, body, query: {},
   });
 
   let res = fakeRes();
   await billingController.createBillFromQueue(
-    barberReq({ payments: [{ method: 'cash', amountPaise: 15000 }] }), res, (e) => { throw e; }
+    ownerReq({ payments: [{ method: 'cash', amountPaise: 15000 }] }), res, (e) => { throw e; }
   );
   assert.equal(res.statusCode, 201);
   assert.equal(res.body.bill.invoiceNo, 'INV-0001');
@@ -340,22 +340,21 @@ test('controller: queue complete+bill once, duplicate 409, barber scope, cross-b
 
   // Second bill for same queue entry prevented.
   res = fakeRes();
-  await billingController.createBillFromQueue(barberReq({}), res, (e) => { throw e; });
+  await billingController.createBillFromQueue(ownerReq({}), res, (e) => { throw e; });
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.bill.invoiceNo, 'INV-0001');
 
-  // Another barber cannot view/pay this bill; owner can.
-  const otherBarber = {
-    user: { _id: 'barber2', role: 'staff', staffId: 'staff-bala', business: 'biz1' },
-    business, staffMember: business.staff[1], params: { id: billId }, body: {}, query: {},
-  };
+  // Owner can view the bill.
   res = fakeRes();
-  await billingController.getBill(otherBarber, res, (e) => { throw e; });
-  assert.equal(res.statusCode, 403);
+  await billingController.getBill(
+    { user: { _id: 'owner1', role: 'owner' }, business, params: { id: billId }, body: {}, query: {} },
+    res, (e) => { throw e; }
+  );
+  assert.equal(res.statusCode, 200);
 
   // Cross-business owner blocked.
   const foreign = {
-    user: { _id: 'owner2', role: 'business' },
+    user: { _id: 'owner2', role: 'owner' },
     business: salon({ _id: 'biz2' }), params: { id: billId }, body: {}, query: {},
   };
   res = fakeRes();

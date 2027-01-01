@@ -5,7 +5,7 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   password: { type: String, required: true, minlength: 8 },
-  role: { type: String, enum: ['customer', 'business', 'admin', 'staff'], default: 'customer' },
+  role: { type: String, enum: ['customer', 'owner', 'staff'], default: 'customer' },
   // Phase 2: barber login link. A staff User belongs to exactly one
   // business and one Business.staff subdocument (staffId). Owner-created
   // only; registration can never self-select the staff role.

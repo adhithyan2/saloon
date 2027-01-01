@@ -2,6 +2,7 @@ const Appointment = require('../models/Appointment');
 const Business = require('../models/Business');
 const { notifyUser } = require('./notificationService');
 const { getTodayRange, nowMinutesIST, dateKeyOf } = require('../utils/helpers');
+const { normalizePhone } = require('./queueService');
 
 const REMIND_AHEAD_MIN = 45;
 const CHECK_INTERVAL_MS = 60 * 1000;
@@ -25,7 +26,7 @@ async function sendAppointmentReminders() {
       reminderSentAt: null,
     })
       .populate('user', 'name email phone phoneVerified')
-      .select('user business service date timeSlot');
+      .select('user business service date timeSlot customerPhone customerName');
 
     const nowMin = nowMinutesIST(now);
 
@@ -46,8 +47,12 @@ async function sendAppointmentReminders() {
       if (!claimed) continue;
 
       const business = await Business.findById(appointment.business).select('name');
+      const guestPhone = normalizePhone(appointment.customerPhone);
       await notifyUser({
-        user: appointment.user,
+        // Guests have no account: remind the booking phone.
+        user: guestPhone
+          ? { _id: appointment.user?._id || undefined, phone: `+91${guestPhone}` }
+          : appointment.user,
         business,
         queue: null,
         appointment: appointment._id,

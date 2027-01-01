@@ -1,5 +1,18 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Business = require('../models/Business');
+const Queue = require('../models/Queue');
+
+/**
+ * Owner-only authentication (guest-booking product).
+ *
+ * Customers have no account and barbers have no login, so every
+ * authenticated route is the salon owner's. `protect` rejects legacy
+ * customer/staff tokens outright, which closes every authenticated
+ * surface to them even if an old JWT is still floating around.
+ */
+
+const OWNER_ONLY_MESSAGE = 'Only the salon owner can sign in. Customers book without an account — just name and phone number.';
 
 const protect = async (req, res, next) => {
   let token;
@@ -20,58 +33,34 @@ const protect = async (req, res, next) => {
     if (!req.user.isActive) {
       return res.status(403).json({ message: 'Account deactivated' });
     }
-    next();
+    if (req.user.role !== 'owner') {
+      return res.status(403).json({ message: OWNER_ONLY_MESSAGE, code: 'OWNER_ONLY' });
+    }
+    return next();
   } catch (error) {
     return res.status(401).json({ message: 'Not authorized, token invalid' });
   }
 };
 
-const authorize = (...roles) => {
-  return (req, res, next) => {
-    if (!roles.includes(req.user.role)) {
-      return res.status(403).json({ message: 'Not authorized for this action' });
-    }
-    next();
-  };
+const authorize = (...roles) => (req, res, next) => {
+  if (!roles.includes(req.user.role)) {
+    return res.status(403).json({ message: 'Not authorized for this action' });
+  }
+  return next();
 };
 
-module.exports = { protect, authorize };
-
-// ---------------------------------------------------------------------------
-// Phase 2 permission middleware.
-// Owner (role 'business'): full access to the business they own.
-// Barber (role 'staff'): only the business they are linked to
-// (user.business + user.staffId -> Business.staff subdocument), and within
-// it only their own day/queue. Owner-only surfaces (profile/settings,
-// reports, staff/service CRUD, payments) stay behind authorize('business').
-// ---------------------------------------------------------------------------
-const Business = require('../models/Business');
-const Queue = require('../models/Queue');
-
-function findStaffMember(business, staffId) {
-  return (business?.staff || []).find((m) => String(m._id) === String(staffId)) || null;
-}
-
 async function loadBusinessForUser(user) {
-  if (!user) return null;
-  if (user.role === 'business') return Business.findOne({ owner: user._id });
-  if (user.role === 'staff' && user.business) return Business.findById(user.business);
-  return null;
+  if (!user || user.role !== 'owner') return null;
+  return Business.findOne({ owner: user._id });
 }
 
-// Attaches req.business (+ req.staffMember for barbers).
+// Attaches req.business (the owner's salon). Owner-only by construction:
+// protect has already rejected non-owner tokens.
 const requireBusinessAccess = async (req, res, next) => {
   try {
     const business = await loadBusinessForUser(req.user);
     if (!business) {
-      return res.status(403).json({ message: 'Not authorized for this business' });
-    }
-    if (req.user.role === 'staff') {
-      const member = findStaffMember(business, req.user.staffId);
-      if (!member || member.isActive === false) {
-        return res.status(403).json({ message: 'Staff account is not active for this business' });
-      }
-      req.staffMember = member;
+      return res.status(403).json({ message: 'Not authorized for this salon' });
     }
     req.business = business;
     return next();
@@ -80,21 +69,20 @@ const requireBusinessAccess = async (req, res, next) => {
   }
 };
 
-// Owner-only guard with a barber-readable message (settings/reports/etc.).
+// Owner-only guard (settings/reports/money surfaces).
 const requireOwner = (req, res, next) => {
-  if (req.user.role !== 'business') {
-    return res.status(403).json({ message: 'Only the business owner can do this' });
+  if (req.user.role !== 'owner') {
+    return res.status(403).json({ message: 'Only the salon owner can do this' });
   }
   return next();
 };
 
-// Queue-entry guard: owner may act on any entry in their business; a barber
-// only on entries assigned to them (queue.staffId). Attaches req.queueEntry.
-// Must run after requireBusinessAccess.
+// Queue-entry guard: the owner may act on any entry in their salon.
+// Attaches req.queueEntry. Must run after requireBusinessAccess.
 const requireOwnQueue = async (req, res, next) => {
   try {
     if (!req.business) {
-      return res.status(403).json({ message: 'Not authorized for this business' });
+      return res.status(403).json({ message: 'Not authorized for this salon' });
     }
     let query = Queue.findById(req.params.id);
     if (query && typeof query.populate === 'function') {
@@ -107,9 +95,6 @@ const requireOwnQueue = async (req, res, next) => {
     if (String(queue.business) !== String(req.business._id)) {
       return res.status(403).json({ message: 'Not authorized for this queue entry' });
     }
-    if (req.user.role === 'staff' && String(queue.staffId || '') !== String(req.user.staffId || '')) {
-      return res.status(403).json({ message: 'You can only act on your own queue' });
-    }
     req.queueEntry = queue;
     return next();
   } catch (error) {
@@ -117,8 +102,12 @@ const requireOwnQueue = async (req, res, next) => {
   }
 };
 
-module.exports.requireBusinessAccess = requireBusinessAccess;
-module.exports.requireOwner = requireOwner;
-module.exports.requireOwnQueue = requireOwnQueue;
-module.exports.loadBusinessForUser = loadBusinessForUser;
-module.exports.findStaffMember = findStaffMember;
+module.exports = {
+  protect,
+  authorize,
+  requireBusinessAccess,
+  requireOwner,
+  requireOwnQueue,
+  loadBusinessForUser,
+  OWNER_ONLY_MESSAGE,
+};

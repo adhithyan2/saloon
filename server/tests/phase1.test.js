@@ -121,8 +121,9 @@ test('service/staff/settings validation ranges', () => {
   assert.ok(__test.validateSettingsPayload({ invoicePrefix: 'bad prefix!' }).error);
 });
 
-test('seed: placeholder-only, idempotent, production-guarded', async () => {
-  assert.ok(seed.PLACEHOLDER.services.every((s) => s.name.startsWith('PLACEHOLDER') && s.price === 0));
+test('setup seed: placeholder prices, idempotent, production-guarded', async () => {
+  assert.ok(seed.PLACEHOLDER.services.every((s) => s.price === 0), 'placeholder prices are zero');
+  assert.equal(seed.PLACEHOLDER.salonName, "Men's Salon");
   assert.throws(() => seed.assertEnvironmentAllowed({ NODE_ENV: 'production' }, []), /production/);
   seed.assertEnvironmentAllowed({ NODE_ENV: 'production' }, ['--allow-production']);
   seed.assertEnvironmentAllowed({ NODE_ENV: 'development' }, []);

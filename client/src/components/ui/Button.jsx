@@ -1,11 +1,12 @@
 import { motion } from 'framer-motion';
 
 const variants = {
-  primary: 'bg-primary text-white hover:bg-primary-dark shadow-sm hover:shadow-md active:bg-primary-dark',
+  primary: 'bg-primary text-zinc-950 font-bold hover:bg-primary-light shadow-sm hover:shadow-md active:bg-primary-dark',
   secondary: 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800',
   ghost: 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800',
   danger: 'bg-red-500 text-white hover:bg-red-600 shadow-sm',
-  gradient: 'gradient-primary text-white shadow-sm hover:shadow-lg',
+  gradient: 'gradient-primary shadow-sm hover:shadow-lg',
+  outline: 'bg-transparent text-zinc-200 border border-zinc-700 hover:border-amber-400/60 hover:text-amber-200',
   success: 'bg-emerald-500 text-white hover:bg-emerald-600 shadow-sm',
   warning: 'bg-amber-500 text-white hover:bg-amber-600 shadow-sm',
 };

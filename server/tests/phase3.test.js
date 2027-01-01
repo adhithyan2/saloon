@@ -28,11 +28,6 @@ stubModule('socket/queueHandler.js', {
   broadcastQueueRefresh: async () => {},
   redactedPublicState: (s) => ({ businessId: s.businessId }),
 });
-stubModule('services/crowdAnalyticsService.js', {
-  getCrowdAnalytics: async () => ({ source: 'insufficient' }),
-  buildBestTimes: async () => ({ best: [] }),
-  getExpectedQueue: async () => ({ expectedQueue: 0 }),
-});
 
 const Business = require('../models/Business');
 const Appointment = require('../models/Appointment');
@@ -307,7 +302,7 @@ test('walk-in v2: profile link, snapshots, barber validation, any-barber, legacy
         || (cond.customerProfile && String(cond.customerProfile) === String(c.customerProfile))))).length
     : created.length);
   Queue.find = () => ({ select: async () => created.filter((c) => c.status === 'waiting') });
-  const ownerReq = (body) => ({ user: { _id: 'owner1', role: 'business' }, body, params: {} });
+  const ownerReq = (body) => ({ user: { _id: 'owner1', role: 'owner' }, body, params: {} });
 
   // Unqualified barber (Arun does not offer Shave) rejected.
   let res = fakeRes();
@@ -369,7 +364,7 @@ test('service tracking: start -> in_service -> complete records actual duration;
   };
   Queue.find = () => chain([queueDoc]);
   const req = (body = {}) => ({
-    user: { _id: 'owner1', role: 'business' }, business, queueEntry: queueDoc, params: { id: 'q1' }, body,
+    user: { _id: 'owner1', role: 'owner' }, business, queueEntry: queueDoc, params: { id: 'q1' }, body,
   });
 
   let res = fakeRes();
@@ -416,7 +411,7 @@ test('skip -> requeue and queue no-show transitions with profile count', async (
   };
   Queue.find = () => chain([queueDoc]);
   const req = () => ({
-    user: { _id: 'owner1', role: 'business' }, business, queueEntry: queueDoc, params: { id: 'q1' }, body: {},
+    user: { _id: 'owner1', role: 'owner' }, business, queueEntry: queueDoc, params: { id: 'q1' }, body: {},
   });
 
   let res = fakeRes();
@@ -452,12 +447,12 @@ test('late check-in calculation uses grace period', () => {
   );
 });
 
-test('call-next controller: paused blocks; barber claims own queue only', async () => {
+test('call-next controller: paused blocks; owner claims salon-wide in policy order', async () => {
   const business = salon();
   business.queueSettings.isPaused = true;
   let res = fakeRes();
   await businessController.callNext(
-    { user: { _id: 'owner1', role: 'business' }, business, body: {}, params: {} },
+    { user: { _id: 'owner1', role: 'owner' }, business, body: {}, params: {} },
     res, (e) => { throw e; }
   );
   assert.equal(res.statusCode, 423);
@@ -477,15 +472,16 @@ test('call-next controller: paused blocks; barber claims own queue only', async 
   Queue.findById = (id) => ({ populate: async () => rows.find((r) => r._id === id) || null });
   Queue.countDocuments = async () => 0;
 
+  // Barbers have no login: the owner claims the head of the whole queue.
   res = fakeRes();
   await businessController.callNext(
-    { user: { _id: 'u-bala', role: 'staff', staffId: 'staff-bala' }, business, body: {}, params: {} },
+    { user: { _id: 'owner1', role: 'owner' }, business, body: {}, params: {} },
     res, (e) => { throw e; }
   );
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.queue._id, 'b1');
-  assert.equal(res.body.queue.tokenLabel, 'T-2');
-  assert.equal(rows[0].status, 'waiting'); // Arun's customer untouched
+  assert.equal(res.body.queue._id, 'a1');
+  assert.equal(res.body.queue.tokenLabel, 'T-1');
+  assert.equal(rows[1].status, 'waiting'); // next guest still waiting
 });
 
 test('queue settings validation ranges', () => {

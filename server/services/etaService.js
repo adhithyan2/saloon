@@ -1,5 +1,5 @@
 /**
- * QueueBook — ETA & live queue state service.
+ * Salon — ETA & live queue state service.
  *
  * The estimated waiting time is computed from the actual live queue rather
  * than a hardcoded value:
@@ -26,6 +26,7 @@ const Queue = require('../models/Queue');
 const Business = require('../models/Business');
 const { getTodayRange, timeToMinutes } = require('../utils/helpers');
 const { orderQueue, queuePolicyOf, tokenLabel, whatsappTokenLink } = require('./queueService');
+const { styleView } = require('../config/haircutStyles');
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 const IST_DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -174,7 +175,7 @@ async function computeQueueState(businessId) {
       queueDate: { $gte: start, $lte: end },
       status: { $in: ['waiting', 'called', 'in_service'] },
     })
-      .populate('appointment', 'service timeSlot staffName expectedStartTime date')
+      .populate('appointment', 'service timeSlot staffName expectedStartTime date styleId styleName styleImage')
       .populate('user', 'name phone')
       .sort({ tokenNumber: 1 })
       .lean(),
@@ -231,6 +232,10 @@ async function computeQueueState(businessId) {
       walkInName: entry.walkInName || '',
       service: entry.serviceName || entry.appointment?.service || null,
       serviceName: entry.serviceName || entry.appointment?.service || '',
+      styleId: entry.styleId || entry.appointment?.styleId || '',
+      styleName: entry.styleName || entry.appointment?.styleName || '',
+      styleImage: entry.styleImage || entry.appointment?.styleImage || '',
+      style: styleView(entry, entry.appointment),
       staffId: entry.staffId || null,
       staffName: entry.staffName || entry.appointment?.staffName || '',
       phone,
@@ -259,6 +264,7 @@ async function computeQueueState(businessId) {
 
   return {
     businessId,
+    salonName: business?.name || '',
     isOpen: businessIsOpen(business) && !queuePaused,
     queuePaused,
     queueMergePolicy: policy,

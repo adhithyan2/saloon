@@ -187,12 +187,16 @@ async function refreshBusinessRating(businessId, models = {}) {
 
 /**
  * Submit a review for a completed visit. Visit is identified by queueId
- * and/or appointmentId; the customer must own the visit and it must be
- * completed. One review per visit (visitKey unique + explicit check).
+ * and/or appointmentId; it must be completed and belong to the reviewer.
+ * Guest identity: the booking phone must match the visit (wrong phone
+ * answers 404, same as an unknown visit — no existence leak). Legacy
+ * `user` identity is still accepted for pre-guest records. One review
+ * per visit (visitKey unique + explicit check).
  */
-async function submitReview({ user, queueId, appointmentId, rating, comment, models = {} } = {}) {
+async function submitReview({ user, phone, name, queueId, appointmentId, rating, comment, models = {} } = {}) {
   const {
     ReviewModel = Review, QueueModel = Queue, AppointmentModel = Appointment,
+    CustomerProfileModel = CustomerProfile,
   } = models;
   const value = Number(rating);
   if (!Number.isInteger(value) || value < 1 || value > 5) {
@@ -209,9 +213,24 @@ async function submitReview({ user, queueId, appointmentId, rating, comment, mod
   }
   if (!queue && !appointment) throw customerError('Visit not found', 404);
 
-  const ownerId = (queue && queue.user) || (appointment && appointment.user);
-  if (!sameId(ownerId, user._id)) {
-    throw customerError('You can only review your own visit', 403);
+  if (phone !== undefined && phone !== null && phone !== '') {
+    const normalized = normalizePhone(phone);
+    let profile = null;
+    const profileId = (queue && queue.customerProfile) || (appointment && appointment.customerProfile);
+    if (profileId) {
+      try { profile = await CustomerProfileModel.findById(idOf(profileId)); } catch { profile = null; }
+    }
+    const visitPhones = [queue?.phone, appointment?.customerPhone, profile?.phone]
+      .map((p) => normalizePhone(p))
+      .filter(Boolean);
+    if (!normalized || !visitPhones.includes(normalized)) {
+      throw customerError('Visit not found', 404);
+    }
+  } else {
+    const ownerId = (queue && queue.user) || (appointment && appointment.user);
+    if (!user || !sameId(ownerId, user._id)) {
+      throw customerError('You can only review your own visit', 403);
+    }
   }
   const completed = (queue && queue.status === 'completed')
     || (appointment && appointment.status === 'completed');
@@ -224,7 +243,9 @@ async function submitReview({ user, queueId, appointmentId, rating, comment, mod
   const businessId = (queue && queue.business) || appointment.business;
   try {
     const review = await ReviewModel.create({
-      user: user._id,
+      user: user?._id || null,
+      customerName: String(name || queue?.walkInName || appointment?.customerName || '').trim().slice(0, 80),
+      customerProfile: (queue && queue.customerProfile) || (appointment && appointment.customerProfile) || null,
       business: businessId,
       rating: value,
       comment: String(comment || '').trim().slice(0, 1000),

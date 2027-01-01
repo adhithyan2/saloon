@@ -29,6 +29,15 @@ const queueSchema = new mongoose.Schema({
   // price / staff edits never rewrite a live or historical queue entry.
   serviceId: { type: mongoose.Schema.Types.ObjectId, default: null },
   serviceName: { type: String, default: '' },
+  // Haircut-style snapshot (config/haircutStyles.js catalogue id/name/
+  // image copied at queue entry; '' = no style picked), so the owner
+  // queue and guest tracking show the chosen style without a join.
+  styleId: { type: String, default: '' },
+  styleName: { type: String, default: '' },
+  styleImage: { type: String, default: '' },
+  // Customer selfie shared ONLY with explicit consent in the style
+  // finder ('' = not shared; photo stayed on the customer's device).
+  customerPhotoUrl: { type: String, default: '' },
   priceSnapshotPaise: {
     type: Number,
     validate: { validator: (v) => v == null || (Number.isInteger(v) && v >= 0), message: 'priceSnapshotPaise must be a non-negative integer' },
@@ -51,6 +60,9 @@ const queueSchema = new mongoose.Schema({
   appointmentTimeSlot: { type: String, default: '' },
   checkedInLate: { type: Boolean, default: false },
   lateByMin: { type: Number, default: 0 },
+  // Set when the "1 person ahead" notification was sent, so queue
+  // movements never SMS the same guest twice for the same turn.
+  oneAheadNotifiedAt: { type: Date, default: null },
   bill: { type: mongoose.Schema.Types.ObjectId, ref: 'Bill', default: null },
 }, { timestamps: true });
 

@@ -22,6 +22,10 @@ function queueSnapshotFromAppointment(appointment) {
   return {
     serviceId: appointment.serviceId || null,
     serviceName: appointment.serviceName || appointment.service || '',
+    // Haircut-style snapshot carries over to the queue entry.
+    styleId: appointment.styleId || '',
+    styleName: appointment.styleName || '',
+    styleImage: appointment.styleImage || '',
     priceSnapshotPaise: appointment.priceSnapshotPaise != null
       ? appointment.priceSnapshotPaise
       : (appointment.priceSnapshot != null ? rupeesToPaise(appointment.priceSnapshot) : undefined),

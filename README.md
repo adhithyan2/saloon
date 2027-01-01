@@ -1,353 +1,114 @@
-# QueueBook - Smart Queue Management & Appointment Platform
+# Men's Salon — standalone salon management app
 
-[![Version](https://img.shields.io/badge/Version-1.0-green)](https://github.com/adhithyan2/queuebook)
-[![Stack](https://img.shields.io/badge/Stack-React%2019%20%2B%20Express%205-brightgreen)](https://github.com/adhithyan2/queuebook)
-[![Database](https://img.shields.io/badge/Database-MongoDB%20Atlas-blue)](https://github.com/adhithyan2/queuebook)
-[![Real-time](https://img.shields.io/badge/Real--time-Socket.IO-orange)](https://github.com/adhithyan2/queuebook)
-[![License](https://img.shields.io/badge/License-MIT-yellow)](https://github.com/adhithyan2/queuebook)
+A single-salon web app for one men's salon: customers book a service with
+a barber, check in for a queue token, and pay (including advance UPI);
+the owner runs the live queue, billing, customers, reports, expenses and
+inventory; barbers see their own day and performance.
 
-## Overview
+This is a standalone app for one salon — there is no marketplace, no
+business listing/search, and no multi-business admin. The salon name is
+configurable (`SALON_NAME` / `VITE_SALON_NAME`); the placeholder default
+is "Men's Salon" until the client's real name is set.
 
-**QueueBook** is a full-stack real-time queue management and appointment booking platform. Customers can discover nearby businesses, book appointments, join virtual queues, and track their position live. Business owners can manage queues, call next customers, view analytics, and collect reviews. Admins get a platform-wide overview dashboard.
+> History: the codebase was derived from an earlier queue-booking
+> project and transformed into this standalone salon app (Phases 0–7
+> salon logic + standalone strip). The mobile (Expo) app was removed —
+> this is a web app. Git history is the archive of removed code.
 
-## Table of Contents
+## Roles & login
 
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Project Structure](#project-structure)
-- [API Endpoints](#api-endpoints)
-- [Database Schema](#database-schema)
-- [Installation](#installation)
-- [Environment Variables](#environment-variables)
-- [License](#license)
-
-## Features
-
-### 1. Authentication System
-- Email & password based registration/login
-- Role-based access: Customer, Business Owner, Admin
-- JWT token authentication with secure sessions
-- bcrypt password hashing (12 salt rounds)
-
-### 2. Real-Time Queue Management
-- Live queue position tracking via Socket.IO
-- Auto token assignment with configurable prefix
-- Call next, skip, and complete queue entries
-- Walk-in customer support
-- Estimated wait time calculation
-
-### 3. Appointment Booking
-- Browse business services with durations & prices
-- Pick available time slots by date
-- Cancel appointments
-- Appointment status tracking (pending, confirmed, completed, cancelled)
-
-### 4. Customer Dashboard
-- Upcoming appointment summary
-- Live queue status with position
-- Nearby businesses with geolocation search
-- Recent appointments & notifications
-
-### 5. Business Dashboard
-- Real-time queue table with actions (call next / skip / complete)
-- Queue analytics with 7-day volume charts
-- Business profile management (services, hours, queue settings)
-- Customer reviews with ratings
-
-### 6. Nearby Business Discovery
-- Geolocation-based business search
-- Distance & rating display
-- Category filtering (hospital, clinic, salon, restaurant, office, laboratory)
-- Book appointments directly from search results
-
-### 7. Notifications
-- Real-time queue & appointment notifications
-- Mark individual or all as read
-- Socket.IO instant push
-
-### 8. Admin Panel
-- User & business management
-- Platform analytics & reports
-- Revenue tracking
-
-## Tech Stack
-
-### Frontend
-
-| Technology | Purpose |
-|---|---|
-| React 19 | UI Library |
-| React Router DOM 7 | Client-side routing |
-| Vite 8 | Build tool & dev server |
-| Tailwind CSS 4 | Utility-first styling |
-| Framer Motion | Animations |
-| Axios | HTTP client |
-| Socket.IO Client | Real-time WebSocket |
-| React Icons | Icon library |
-
-### Backend
-
-| Technology | Purpose |
-|---|---|
-| Node.js | Runtime |
-| Express 5 | Web framework |
-| MongoDB Atlas | Database |
-| Mongoose 9 | ODM |
-| Socket.IO 4 | Real-time communication |
-| JWT | Authentication |
-| bcryptjs | Password hashing |
-
-## Project Structure
-
-```
-queuebook/
-├── client/
-│   ├── public/                    # Static assets (logos, icons)
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── dashboard/         # Dashboard widgets
-│   │   │   ├── landing/           # Landing page sections
-│   │   │   ├── layout/            # Sidebar, Navbar
-│   │   │   └── ui/                # Reusable UI (Button, Card, Input, Badge, Avatar)
-│   │   ├── context/
-│   │   │   ├── AuthContext.jsx    # Auth state & JWT persistence
-│   │   │   └── SocketContext.jsx  # Socket.IO connection
-│   │   ├── layouts/               # Auth, Customer, Business, Dashboard layouts
-│   │   ├── pages/
-│   │   │   ├── Customer/          # Dashboard, Appointments, Queue, Nearby, Book, Notifications, Profile
-│   │   │   ├── Business/          # Dashboard, Queue, Analytics, Reviews, Profile
-│   │   │   ├── Admin/             # Admin dashboard
-│   │   │   ├── Landing/           # Landing page
-│   │   │   ├── Login/             # Login page
-│   │   │   ├── Register/          # Registration page
-│   │   │   └── NotFound/          # 404 page
-│   │   ├── routes/AppRoutes.jsx   # Route definitions with role protection
-│   │   ├── services/api.js        # Axios API client
-│   │   └── utils/                 # Constants & helpers
-│   ├── vite.config.js             # Vite config with proxy
-│   └── package.json
-│
-├── server/
-│   ├── config/db.js               # MongoDB connection
-│   ├── controllers/               # 7 controller files
-│   │   ├── authController.js
-│   │   ├── appointmentController.js
-│   │   ├── businessController.js
-│   │   ├── customerController.js
-│   │   ├── queueController.js
-│   │   ├── notificationController.js
-│   │   └── adminController.js
-│   ├── middleware/
-│   │   ├── auth.js                # JWT protect + role authorize
-│   │   └── errorHandler.js        # Global error handler
-│   ├── models/                    # 6 Mongoose models
-│   │   ├── User.js
-│   │   ├── Business.js
-│   │   ├── Appointment.js
-│   │   ├── Queue.js
-│   │   ├── Notification.js
-│   │   └── Review.js
-│   ├── routes/                    # 7 route files
-│   ├── socket/queueHandler.js     # Socket.IO real-time queue events
-│   ├── utils/helpers.js           # Token generation & wait time
-│   ├── server.js                  # Entry point
-│   └── package.json
-│
-└── README.md
-```
-
-## API Endpoints
-
-### Auth
-
-| Method | Endpoint | Description |
+| Role | How the account is created | Lands on |
 |---|---|---|
-| POST | `/api/auth/register` | Register a new user |
-| POST | `/api/auth/login` | Login (returns JWT) |
-| GET | `/api/auth/me` | Get current user profile |
+| Owner | Setup script only (`npm run setup`, env email/password) | `/owner/dashboard` |
+| Barber (staff) | Created by the owner (Profile → Staff) | `/staff/day` |
+| Customer | Self-registers at `/register` | `/customer/dashboard` |
 
-### Appointments
+Everyone signs in at `/login`. Public registration always creates a
+customer — owner/barber accounts cannot self-register.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/appointments` | Create an appointment |
-| GET | `/api/appointments` | Get all user appointments |
-| GET | `/api/appointments/:id` | Get appointment by ID |
-| PUT | `/api/appointments/:id/cancel` | Cancel an appointment |
+## What it does
 
-### Queue
+- **Customer**: salon home page (services, barbers, hours, reviews, live
+  queue), book service → barber → slot (double-booking prevented),
+  advance UPI payment with owner verification, check-in token + live
+  queue position, reschedule/cancel, review once per visit.
+- **Owner**: live unified queue (appointments + walk-ins, three merge
+  policies), call-next/start/complete, billing with split/partial
+  payments, advance adjustment, refunds, day-end reconciliation,
+  customer directory with visit/spend history, sales reports, expenses
+  + monthly P&L (CSV), barber performance/commission, inventory with
+  stock ledger and low-stock alerts, review replies, salon profile /
+  services / barbers / hours / UPI settings.
+- **Barber**: own day view (appointments + queue), own bills, own
+  performance. Schedules, breaks and holidays are enforced on booking.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/queue` | Join a queue |
-| GET | `/api/queue/my` | Get my active queue entries |
-| GET | `/api/queue/:id/status` | Get real-time queue status |
-| PUT | `/api/queue/:id/leave` | Leave a queue |
+Money is stored in integer paise in the billing layer. Queue tokens are
+issued atomically at check-in/join. See `DEPLOYMENT.md` for launch.
 
-### Customer
+## Run locally
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/customer/dashboard` | Customer dashboard data |
-| GET | `/api/customer/nearby` | Nearby businesses (lat/lng) |
-| GET | `/api/customer/reviews/:businessId` | Business reviews |
-
-### Business
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/business/dashboard` | Business dashboard |
-| GET | `/api/business/profile` | Get business profile |
-| POST | `/api/business/profile` | Create business profile |
-| PUT | `/api/business/profile` | Update business profile |
-| GET | `/api/business/analytics` | Queue analytics (7-day) |
-| POST | `/api/business/queue/call-next` | Call next customer |
-| PUT | `/api/business/queue/:id/skip` | Skip a customer |
-| PUT | `/api/business/queue/:id/complete` | Mark completed |
-| POST | `/api/business/queue/walkin` | Add walk-in customer |
-
-### Notifications
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/notifications` | Get all notifications |
-| PUT | `/api/notifications/:id/read` | Mark one as read |
-| PUT | `/api/notifications/read-all` | Mark all as read |
-
-### Admin
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/admin/users` | Get all users |
-| GET | `/api/admin/businesses` | Get all businesses |
-| GET | `/api/admin/reports` | Platform reports |
-| GET | `/api/admin/analytics` | Platform analytics |
-
-## Database Schema
-
-### User
-
-| Field | Type | Description |
-|---|---|---|
-| name | String | Required |
-| email | String | Required, unique |
-| password | String | Required, bcrypt hashed |
-| role | String | customer / business / admin |
-| phone | String | Optional |
-| location | String | Optional |
-| avatar | String | Optional |
-| isActive | Boolean | Default: true |
-
-### Business
-
-| Field | Type | Description |
-|---|---|---|
-| owner | ObjectId | Ref: User |
-| name | String | Required |
-| category | String | hospital, clinic, salon, restaurant, office, laboratory |
-| services | Array | `{ name, duration, price }` |
-| location | GeoJSON Point | 2dsphere indexed |
-| timeSlots | Object | `{ open, close, interval }` |
-| queueSettings | Object | `{ tokenPrefix, maxDailyTokens, autoAssignToken }` |
-| rating | Number | Average rating |
-
-### Appointment
-
-| Field | Type | Description |
-|---|---|---|
-| user | ObjectId | Ref: User |
-| business | ObjectId | Ref: Business |
-| service | String | Service name |
-| date | Date | Appointment date |
-| timeSlot | String | Selected time slot |
-| tokenNumber | Number | Auto-assigned |
-| status | String | pending, confirmed, completed, cancelled |
-
-### Queue
-
-| Field | Type | Description |
-|---|---|---|
-| business | ObjectId | Ref: Business |
-| user | ObjectId | Ref: User (optional for walk-ins) |
-| tokenNumber | Number | Required |
-| status | String | waiting, called, completed, skipped, cancelled |
-| position | Number | Queue position |
-| estimatedWaitTime | Number | In minutes |
-
-### Notification
-
-| Field | Type | Description |
-|---|---|---|
-| user | ObjectId | Ref: User |
-| title | String | Required |
-| message | String | Required |
-| type | String | queue, appointment, system |
-| read | Boolean | Default: false |
-
-### Review
-
-| Field | Type | Description |
-|---|---|---|
-| user | ObjectId | Ref: User |
-| business | ObjectId | Ref: Business |
-| rating | Number | 1-5 |
-| comment | String | Optional |
-
-## Installation
-
-### Prerequisites
-- Node.js 18+
-- MongoDB Atlas account
-- Git
-
-### Local Development
+Prerequisites: Node 20+ (CI uses 24), MongoDB (local or Atlas).
 
 ```bash
-# Clone repository
-git clone https://github.com/adhithyan2/queuebook.git
-cd queuebook
-
-# Install server dependencies
+# 1. Server
 cd server
-npm install
+cp .env.example .env        # set MONGODB_URI, JWT_SECRET, CLIENT_URL
+npm ci
+OWNER_EMAIL=owner@example.com OWNER_PASSWORD='<choose-a-strong-one>' npm run setup
+npm run dev                  # API on http://localhost:5000
 
-# Create .env file (see Environment Variables below)
+# 2. Client (another terminal)
+cd client
 cp .env.example .env
-
-# Start backend
-npm run dev
-# Server runs on http://localhost:5000
-
-# In another terminal, install client dependencies
-cd ../client
-npm install
-
-# Start frontend
-npm run dev
-# Client runs on http://localhost:3000
+npm ci
+npm run dev                  # http://localhost:3000
 ```
 
-## Environment Variables
+`npm run setup` is idempotent: it creates the owner account (password
+from env, never printed; existing owner's password is not reset) and
+the single salon profile with placeholder services (Haircut / Beard
+Trim / Haircut + Beard, price ₹0) and placeholder barbers (Barber 1/2),
+active immediately. Re-running tops up missing placeholders only.
+In production it requires `--allow-production`.
 
-Create a `.env` file in the `server/` directory:
+Then: sign in as owner → set real salon name/hours/UPI, service prices,
+barber names/schedules, create barber logins → register a customer →
+book → check in → complete → bill → reports.
 
-```env
-PORT=5000
-NODE_ENV=development
-MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/queuebook
-JWT_SECRET=your_super_secret_key
-JWT_EXPIRES_IN=7d
-CLIENT_URL=http://localhost:3000
+## Test & build
+
+```bash
+cd server && npm test        # in-process suite, no database needed
+cd client && npm run build   # production build
 ```
 
-## Live Demo
+## API shape (high level)
 
-🔗 **https://queuebook.onrender.com**
+- `GET /api/salon` — public profile of the one salon (services,
+  barbers, hours, rating, live queue count; owner/UPI/settings redacted)
+- `GET /api/salon/reviews`, `GET /api/salon/slots` (auth),
+  `GET /api/salon/verify/:queueId`
+- `/api/auth/*` — register (customer only), login, profile, OTP
+- `/api/appointments/*`, `/api/queue/*`, `/api/payments/*` — booking,
+  check-in/token, advance payments; the salon is resolved server-side,
+  clients never send a business/salon id
+- `/api/owner/*` — owner queue/billing/customers/reports/inventory/
+  profile (owner role; barber-scoped endpoints under `/api/staff/*`)
+- `/api/customer/*` — dashboard, profile, reviews
+- `GET /api/health` — status + DB state
 
-## License
+If setup has not run yet, salon-dependent endpoints return
+`503 { code: "SALON_NOT_SETUP" }` instead of crashing.
 
-MIT License - feel free to use this project for educational and commercial purposes.
+## Internal naming
 
----
+The Mongoose model for the salon document is still called `Business`
+(and documents reference it via a `business` ObjectId) to avoid a risky
+data-model rename. Everything user-visible and every API route uses
+salon/owner naming. Roles are `customer` / `owner` / `staff`.
 
-Made with ❤️ by [adhithyan2](https://github.com/adhithyan2)
+## Environment
+
+See `server/.env.example` and `client/.env.example`. Production boot
+fails fast without `MONGODB_URI`, a ≥32-char `JWT_SECRET`, and an
+explicit `CLIENT_URL` allowlist. Never commit a filled `.env`.

@@ -1,48 +1,43 @@
 /**
- * Phase 1 salon seed — PLACEHOLDER data only.
+ * Standalone salon setup — one command, idempotent.
  *
- * Creates (or tops up) one placeholder men's-salon business with sample
- * services, barber staff subdocuments and opening hours, so the salon
- * flows can be exercised before the real client's details are known.
- * Every name is prefixed PLACEHOLDER and prices are 0 — replace them with
- * the client's real services/prices/barbers before launch. This script
- * never overwrites existing services/staff (idempotent: re-running only
- * adds what is missing, matched by name).
+ * Creates the owner account (role 'owner') and the single salon profile
+ * with placeholder services/barbers, active immediately (no approval
+ * step). Re-running only tops up missing placeholder services/barbers
+ * and never overwrites edits or resets the owner password.
  *
- * Usage:
- *   SEED_OWNER_EMAIL=owner@example.com node scripts/seed-salon.js
- *   SEED_OWNER_EMAIL=... node scripts/seed-salon.js --allow-production
+ * Usage (server/.env must have MONGODB_URI):
+ *   OWNER_EMAIL=owner@example.com OWNER_PASSWORD='a-strong-password' npm run setup
+ * Optional: OWNER_NAME, SALON_NAME (defaults to "Men's Salon" placeholder).
  *
- * Refuses to run when NODE_ENV=production unless --allow-production.
- * The owner user must already exist (register via the app first); this
- * script never creates accounts or passwords.
+ * The password is read from the environment and never printed.
+ * Refuses to run in production unless --allow-production is passed
+ * (first production setup is exactly that case — pass it deliberately).
  */
 const PLACEHOLDER = {
-  businessName: 'PLACEHOLDER Mens Salon',
-  category: 'salon',
-  subcategory: 'mens-salon',
-  description: 'PLACEHOLDER — replace with the real salon description.',
+  salonName: "Men's Salon",
+  description: 'Placeholder description — replace with the real salon details.',
   services: [
-    { name: 'PLACEHOLDER Haircut', duration: 30, price: 0, description: 'Placeholder service — set the real price.' },
-    { name: 'PLACEHOLDER Beard Trim', duration: 20, price: 0, description: 'Placeholder service — set the real price.' },
-    { name: 'PLACEHOLDER Haircut + Beard', duration: 45, price: 0, description: 'Placeholder service — set the real price.' },
+    { name: 'Haircut', duration: 30, price: 0, description: 'Placeholder price — set the real price.' },
+    { name: 'Beard Trim', duration: 20, price: 0, description: 'Placeholder price — set the real price.' },
+    { name: 'Haircut + Beard', duration: 45, price: 0, description: 'Placeholder price — set the real price.' },
   ],
   staff: [
-    { name: 'PLACEHOLDER Barber 1', role: 'Barber' },
-    { name: 'PLACEHOLDER Barber 2', role: 'Barber' },
+    { name: 'Barber 1', role: 'Barber' },
+    { name: 'Barber 2', role: 'Barber' },
   ],
   openingHours: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
     .map((day) => ({ day, open: '09:00', close: '21:00', closed: day === 'sunday' })),
   settings: { timezone: 'Asia/Kolkata', taxPercent: 0, invoicePrefix: 'INV-', tokenPrefix: 'T-' },
 };
 
-/** Pure plan: what would be added to an existing business doc (or null). */
-function planSeed(existingBusiness) {
-  if (!existingBusiness) {
+/** Pure plan: what would be added to an existing salon doc (or null). */
+function planSeed(existingSalon) {
+  if (!existingSalon) {
     return { create: true, addServices: PLACEHOLDER.services, addStaff: PLACEHOLDER.staff };
   }
-  const haveServices = new Set((existingBusiness.services || []).map((s) => String(s.name).trim().toLowerCase()));
-  const haveStaff = new Set((existingBusiness.staff || []).map((s) => String(s.name).trim().toLowerCase()));
+  const haveServices = new Set((existingSalon.services || []).map((s) => String(s.name).trim().toLowerCase()));
+  const haveStaff = new Set((existingSalon.staff || []).map((s) => String(s.name).trim().toLowerCase()));
   return {
     create: false,
     addServices: PLACEHOLDER.services.filter((s) => !haveServices.has(s.name.toLowerCase())),
@@ -52,49 +47,72 @@ function planSeed(existingBusiness) {
 
 function assertEnvironmentAllowed(env = process.env, argv = process.argv) {
   if (env.NODE_ENV === 'production' && !argv.includes('--allow-production')) {
-    throw new Error('Refusing to seed placeholder data in production. Pass --allow-production if this is really intended.');
+    throw new Error('Refusing to run setup in production without --allow-production. Pass it deliberately for first production setup.');
   }
 }
 
-async function applySeed({ Business, owner }) {
-  let business = await Business.findOne({ owner: owner._id, name: PLACEHOLDER.businessName });
-  const plan = planSeed(business);
+async function ensureOwner({ User, env }) {
+  const email = String(env.OWNER_EMAIL || env.SEED_OWNER_EMAIL || '').trim().toLowerCase();
+  if (!email) throw new Error('Set OWNER_EMAIL to the salon owner email.');
+  let owner = await User.findOne({ email });
+  if (owner) {
+    let changed = false;
+    if (owner.role !== 'owner') { owner.role = 'owner'; changed = true; }
+    if (owner.isActive === false) { owner.isActive = true; changed = true; }
+    if (changed && typeof owner.save === 'function') await owner.save();
+    return { owner, created: false };
+  }
+  const password = env.OWNER_PASSWORD || '';
+  if (String(password).length < 8) {
+    throw new Error('Set OWNER_PASSWORD (at least 8 characters) to create the owner account.');
+  }
+  owner = await User.create({
+    name: env.OWNER_NAME || 'Salon Owner',
+    email,
+    password,
+    role: 'owner',
+    isActive: true,
+  });
+  return { owner, created: true };
+}
+
+async function applySeed({ Business, owner, salonName }) {
+  // Single salon: reuse the existing salon document if one exists,
+  // whoever created it, so setup can never create a second salon.
+  let salon = await Business.findOne({});
+  const plan = planSeed(salon);
   if (plan.create) {
-    business = await Business.create({
+    salon = await Business.create({
       owner: owner._id,
-      name: PLACEHOLDER.businessName,
-      category: PLACEHOLDER.category,
-      subcategory: PLACEHOLDER.subcategory,
+      name: salonName || PLACEHOLDER.salonName,
       description: PLACEHOLDER.description,
       services: plan.addServices,
       openingHours: PLACEHOLDER.openingHours,
       timeSlots: { open: '09:00', close: '21:00', interval: 30 },
       settings: PLACEHOLDER.settings,
-      approvalStatus: 'pending',
+      isActive: true,
+      businessStatus: 'active',
     });
   }
-  // Staff reference service subdocument ids, so add them after services exist.
   let changed = plan.create;
   if (!plan.create && plan.addServices.length) {
-    business.services.push(...plan.addServices);
+    salon.services.push(...plan.addServices);
     changed = true;
   }
-  const serviceIds = (business.services || []).map((s) => s._id);
-  const existingStaffNames = new Set((business.staff || []).map((s) => String(s.name).trim().toLowerCase()));
+  const serviceIds = (salon.services || []).map((s) => s._id);
+  const existingStaffNames = new Set((salon.staff || []).map((s) => String(s.name).trim().toLowerCase()));
   for (const member of PLACEHOLDER.staff) {
     if (!existingStaffNames.has(member.name.toLowerCase())) {
-      business.staff.push({ ...member, services: serviceIds });
+      salon.staff.push({ ...member, services: serviceIds });
       changed = true;
     }
   }
-  if (changed && typeof business.save === 'function') await business.save();
-  return { business, plan, changed };
+  if (changed && typeof salon.save === 'function') await salon.save();
+  return { salon, business: salon, plan, changed };
 }
 
 async function main() {
   assertEnvironmentAllowed();
-  const email = process.env.SEED_OWNER_EMAIL;
-  if (!email) { console.error('Set SEED_OWNER_EMAIL to an existing business-owner account email.'); process.exit(1); }
   require('dotenv').config();
   const mongoose = require('mongoose');
   const Business = require('../models/Business');
@@ -102,12 +120,16 @@ async function main() {
   if (!process.env.MONGODB_URI) { console.error('MONGODB_URI not configured in server/.env'); process.exit(1); }
   await mongoose.connect(process.env.MONGODB_URI);
   try {
-    const owner = await User.findOne({ email: email.toLowerCase() });
-    if (!owner) { console.error(`No user with email ${email}. Register the owner account first.`); process.exit(1); }
-    const { business, plan, changed } = await applySeed({ Business, owner });
+    const { owner, created } = await ensureOwner({ User, env: process.env });
+    const { salon, plan, changed } = await applySeed({
+      Business,
+      owner,
+      salonName: process.env.SALON_NAME,
+    });
+    console.log(`Owner ${created ? 'created' : 'already exists'}: ${owner.email}`);
     console.log(changed
-      ? `Seeded placeholder salon ${business._id} (created=${plan.create}, +${plan.addServices.length} services). Replace PLACEHOLDER data with real client details.`
-      : `Placeholder salon ${business._id} already seeded; nothing added (idempotent).`);
+      ? `Salon ready: "${salon.name}" (created=${plan.create}, +${plan.addServices.length} placeholder services). Set real prices/barbers/hours in the owner profile.`
+      : `Salon "${salon.name}" already set up; nothing added (idempotent).`);
   } finally {
     await mongoose.disconnect();
   }
@@ -117,4 +139,4 @@ if (require.main === module) {
   main().catch((err) => { console.error(err.message); process.exit(1); });
 }
 
-module.exports = { PLACEHOLDER, planSeed, applySeed, assertEnvironmentAllowed };
+module.exports = { PLACEHOLDER, planSeed, applySeed, ensureOwner, assertEnvironmentAllowed };

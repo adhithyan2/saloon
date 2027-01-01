@@ -2,7 +2,7 @@
  * Money convention (Phase 1).
  *
  * The audit report (§10.2) lists money fields but does not fix a unit.
- * Existing QueueBook fields (Business.services[].price, Appointment.amount /
+ * Existing legacy fields (Business.services[].price, Appointment.amount /
  * advanceAmount / priceSnapshot, Business.payments.advanceAmount) are RUPEES
  * as plain Numbers and stay that way for backward compatibility.
  *

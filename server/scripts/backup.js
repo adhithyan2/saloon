@@ -2,7 +2,7 @@
  * Phase 7: timestamped MongoDB backup via mongodump (archive + gzip).
  *
  * Usage:
- *   node scripts/backup.js            # write ./backups/queuebook-<ts>.archive.gz
+ *   node scripts/backup.js            # write ./backups/salon-<ts>.archive.gz
  *   node scripts/backup.js --dry-run  # print the plan, write nothing
  *   BACKUP_DIR=/path node scripts/backup.js
  *
@@ -20,7 +20,7 @@ const { spawnSync } = require('child_process');
 function planBackup({ env = process.env, now = new Date(), argv = [] } = {}) {
   const dir = path.resolve(env.BACKUP_DIR || path.join(__dirname, '..', 'backups'));
   const stamp = now.toISOString().replace(/[:.]/g, '-');
-  const file = path.join(dir, `queuebook-${stamp}.archive.gz`);
+  const file = path.join(dir, `salon-${stamp}.archive.gz`);
   return { dir, file, dryRun: argv.includes('--dry-run'), hasUri: Boolean(env.MONGODB_URI) };
 }
 

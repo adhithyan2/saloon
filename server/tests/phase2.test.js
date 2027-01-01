@@ -1,6 +1,8 @@
 /**
- * Phase 2 acceptance tests: barber accounts, permissions, schedules,
- * per-barber conflicts, any-barber auto-assign.
+ * Phase 2 acceptance tests: owner-only permissions, schedules,
+ * per-barber conflicts, any-barber auto-assign. (Barber/customer login
+ * accounts were removed in the guest-booking redesign; legacy accounts
+ * can no longer sign in and registration is closed.)
  * No live MongoDB in this environment: models are stubbed with in-memory
  * fakes preserving the semantics under test (same approach as Phase 0/1).
  * Run: npm test
@@ -26,11 +28,6 @@ stubModule('socket/queueHandler.js', {
   emitToUser: () => {},
   broadcastQueueRefresh: async () => {},
 });
-stubModule('services/crowdAnalyticsService.js', {
-  getCrowdAnalytics: async () => ({ source: 'insufficient' }),
-  buildBestTimes: async () => ({ best: [] }),
-  getExpectedQueue: async () => ({ expectedQueue: 0 }),
-});
 
 const User = require('../models/User');
 const Business = require('../models/Business');
@@ -38,8 +35,9 @@ const Appointment = require('../models/Appointment');
 const Queue = require('../models/Queue');
 const { requireBusinessAccess, requireOwner, requireOwnQueue, authorize } = require('../middleware/auth');
 const authController = require('../controllers/authController');
-const staffController = require('../controllers/staffController');
-const appointmentController = require('../controllers/appointmentController');
+const guestController = require('../controllers/guestController');
+const Counter = require('../models/Counter');
+const CustomerProfile = require('../models/CustomerProfile');
 const { checkBooking, getSlotGrid, staffOffersService } = require('../services/availabilityService');
 const { istDateKey } = require('../utils/helpers');
 
@@ -111,32 +109,30 @@ function fakeAppointmentModel(bookedRows) {
   return { find: () => chain(bookedRows) };
 }
 
-test('staff role + link fields exist; registration cannot self-select staff', async () => {
+test('registration is closed for every role; legacy staff link fields remain for old data', async () => {
   assert.ok(User.schema.path('role').enumValues.includes('staff'));
   assert.ok(User.schema.paths.business);
   assert.ok(User.schema.paths.staffId);
   const idx = User.schema.indexes().find(([f, o]) => f.business && f.staffId && o.unique);
   assert.ok(idx, 'unique {business, staffId} index missing');
 
-  let created = null;
-  User.findOne = async () => null;
-  User.create = async (doc) => {
-    created = doc;
-    return { _id: 'u1', ...doc, toJSON() { return { _id: 'u1', role: doc.role }; } };
-  };
-  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
-  const res = fakeRes();
-  await authController.register(
-    { body: { name: 'X', email: 'x@example.com', password: 'password123', role: 'staff' } },
-    res,
-    (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 201);
-  assert.equal(created.role, 'customer'); // staff self-registration blocked
+  let createCalled = false;
+  User.create = async () => { createCalled = true; };
+  for (const role of ['customer', 'staff', 'owner', 'admin']) {
+    const res = fakeRes();
+    await authController.register(
+      { body: { name: 'X', email: 'x@example.com', password: 'password123', role } },
+      res,
+      (e) => { throw e; }
+    );
+    assert.equal(res.statusCode, 410, `role=${role} registration must be closed`);
+    assert.equal(res.body.code, 'REGISTRATION_DISABLED');
+  }
+  assert.equal(createCalled, false, 'no account is ever created by registration');
 });
 
-test('permission middleware: barber own business only, owner-only surfaces 403', async () => {
-  const { business, arun } = salonFixture();
+test('permission middleware: owner-only business access, non-owner surfaces 403', async () => {
+  const { business } = salonFixture();
   Business.findOne = async ({ owner }) => (owner === 'owner1' ? business : null);
   Business.findById = async (id) => (id === 'biz1' ? business : null);
 
@@ -147,36 +143,31 @@ test('permission middleware: barber own business only, owner-only surfaces 403',
     return { res, nexted, req };
   };
 
-  // Linked barber passes and gets business + staffMember attached.
-  let r = await run(requireBusinessAccess, { user: { _id: 'u-arun', role: 'staff', business: 'biz1', staffId: 'staff-arun' } });
+  // Owner passes and gets the salon attached.
+  let r = await run(requireBusinessAccess, { user: { _id: 'owner1', role: 'owner' } });
   assert.equal(r.nexted, true);
-  assert.equal(r.req.staffMember.name, 'Arun');
+  assert.equal(r.req.business._id, 'biz1');
 
-  // Customer and unlinked staff are rejected.
+  // Legacy customer/staff accounts and other owners are rejected.
   r = await run(requireBusinessAccess, { user: { _id: 'c1', role: 'customer' } });
   assert.equal(r.res.statusCode, 403);
-  r = await run(requireBusinessAccess, { user: { _id: 'u-x', role: 'staff', business: 'biz1', staffId: 'staff-gone' } });
-  assert.equal(r.res.statusCode, 403);
-
-  // Inactive barber subdocument is rejected.
-  arun.isActive = false;
   r = await run(requireBusinessAccess, { user: { _id: 'u-arun', role: 'staff', business: 'biz1', staffId: 'staff-arun' } });
   assert.equal(r.res.statusCode, 403);
-  arun.isActive = true;
+  r = await run(requireBusinessAccess, { user: { _id: 'owner2', role: 'owner' } });
+  assert.equal(r.res.statusCode, 403);
 
-  // Owner-only guard + existing authorize('business') both block barbers
-  // (profile/settings/reports routes keep authorize('business')).
+  // Owner-only guard + authorize('owner') both block non-owners.
   r = await run(requireOwner, { user: { role: 'staff' } });
   assert.equal(r.res.statusCode, 403);
-  r = await run(requireOwner, { user: { role: 'business' } });
+  r = await run(requireOwner, { user: { role: 'owner' } });
   assert.equal(r.nexted, true);
-  r = await run(authorize('business'), { user: { role: 'staff' } });
+  r = await run(authorize('owner'), { user: { role: 'customer' } });
   assert.equal(r.res.statusCode, 403);
-  r = await run(authorize('business'), { user: { role: 'business' } });
+  r = await run(authorize('owner'), { user: { role: 'owner' } });
   assert.equal(r.nexted, true);
 });
 
-test('requireOwnQueue: barber own entry only, owner any entry in business', async () => {
+test('requireOwnQueue: owner any entry in own salon, cross-business 403', async () => {
   const { business } = salonFixture();
   const entries = {
     q1: { _id: 'q1', business: 'biz1', staffId: 'staff-arun', status: 'waiting' },
@@ -192,116 +183,46 @@ test('requireOwnQueue: barber own entry only, owner any entry in business', asyn
     await requireOwnQueue(req, res, () => { nexted = true; });
     return { res, nexted, req };
   };
-  const arunUser = { _id: 'u-arun', role: 'staff', business: 'biz1', staffId: 'staff-arun' };
+  const owner = { _id: 'owner1', role: 'owner' };
 
-  assert.equal((await run(arunUser, 'q1')).nexted, true); // own
-  assert.equal((await run(arunUser, 'q2')).res.statusCode, 403); // another barber
-  assert.equal((await run(arunUser, 'q3')).res.statusCode, 403); // another business
-  assert.equal((await run({ _id: 'owner1', role: 'business' }, 'q2')).nexted, true); // owner
-  assert.equal((await run({ _id: 'owner1', role: 'business' }, 'q3')).res.statusCode, 403);
-  assert.equal((await run(arunUser, 'missing')).res.statusCode, 404);
+  assert.equal((await run(owner, 'q1')).nexted, true);
+  assert.equal((await run(owner, 'q2')).nexted, true); // any barber's entry
+  assert.equal((await run(owner, 'q3')).res.statusCode, 403); // another business
+  assert.equal((await run(owner, 'missing')).res.statusCode, 404);
 });
 
-test('owner creates/resets/deactivates barber login; deactivated cannot log in', async () => {
-  const { business } = salonFixture();
-  Business.findOne = async () => business;
-  const users = [];
-  User.findOne = async (q) => users.find((u) =>
-    (q.email && u.email === q.email)
-    || (q.staffId && String(u.staffId) === String(q.staffId))) || null;
-  User.create = async (doc) => {
-    const u = { _id: `u${users.length + 1}`, ...doc, createdAt: new Date(), save: async () => u };
-    users.push(u);
-    return u;
-  };
-  User.findById = async (id) => users.find((u) => u._id === id) || null;
-  const ownerReq = (body, params = {}) => ({ user: { _id: 'owner1', role: 'business' }, body, params });
-
-  // Create
-  let res = fakeRes();
-  await staffController.createStaffAccount(
-    ownerReq({ staffId: 'staff-arun', email: 'Arun@Example.com', password: 'barberpass1' }), res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 201);
-  assert.equal(res.body.account.role, 'staff');
-  assert.equal(res.body.account.email, 'arun@example.com');
-  assert.equal(res.body.account.staffId, 'staff-arun');
-  assert.equal(res.body.account.password, undefined); // never returned
-
-  // Duplicate login for same barber + short password + unknown staff
-  res = fakeRes();
-  await staffController.createStaffAccount(
-    ownerReq({ staffId: 'staff-arun', email: 'other@example.com', password: 'barberpass1' }), res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 400);
-  res = fakeRes();
-  await staffController.createStaffAccount(
-    ownerReq({ staffId: 'staff-bala', email: 'bala@example.com', password: 'short' }), res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 400);
-  res = fakeRes();
-  await staffController.createStaffAccount(
-    ownerReq({ staffId: 'nope', email: 'bala@example.com', password: 'barberpass1' }), res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 404);
-
-  // Reset password + deactivate
-  const accountId = users[0]._id;
-  res = fakeRes();
-  await staffController.updateStaffAccount(
-    ownerReq({ password: 'newbarberpass2', isActive: false }, { userId: accountId }), res, (e) => { throw e; }
-  );
-  assert.equal(res.body.account.isActive, false);
-  assert.equal(users[0].password, 'newbarberpass2'); // hashed by pre-save hook in real DB
-
-  // Deactivated barber login blocked
-  User.findOne = async () => ({
-    _id: accountId, email: 'arun@example.com', role: 'staff', isActive: false,
-    comparePassword: async () => true,
+test('login: only the owner succeeds; legacy customer/staff and deactivated owner rejected', async () => {
+  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-test-secret-test-secret';
+  const account = (role, isActive = true) => ({
+    _id: `u-${role}`, email: `${role}@example.com`, role, isActive,
+    comparePassword: async (pw) => pw === 'password123',
+    toJSON() { return { _id: this._id, email: this.email, role: this.role }; },
   });
-  res = fakeRes();
-  await authController.login(
-    { body: { email: 'arun@example.com', password: 'newbarberpass2' } }, res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 403);
-});
-
-test('barber day view queries only own appointments and queue', async () => {
-  const { business, arun } = salonFixture();
-  const queries = [];
-  Appointment.find = (q) => { queries.push(['appointment', q]); return chain([{ _id: 'a1', timeSlot: '10:00' }]); };
-  Queue.find = (q) => {
-    queries.push(['queue', q]);
-    return chain([
-      { _id: 'q1', tokenNumber: 1, status: 'waiting' },
-      { _id: 'q2', tokenNumber: 2, status: 'completed' },
-    ]);
+  const login = async (user, password = 'password123') => {
+    User.findOne = async () => user;
+    const res = fakeRes();
+    await authController.login(
+      { body: { email: user.email, password } }, res, (e) => { throw e; }
+    );
+    return res;
   };
-  const res = fakeRes();
-  await staffController.getStaffDay(
-    {
-      user: { _id: 'u-arun', role: 'staff', business: 'biz1', staffId: 'staff-arun' },
-      business,
-      staffMember: arun,
-    },
-    res,
-    (e) => { throw e; }
-  );
-  assert.equal(res.body.staff.name, 'Arun');
-  assert.equal(res.body.appointments.length, 1);
-  assert.equal(res.body.queue.length, 2);
-  assert.equal(res.body.stats.waiting, 1);
-  assert.equal(res.body.stats.completed, 1);
-  for (const [, q] of queries) {
-    assert.equal(q.business, 'biz1');
-    assert.equal(q.staffId, 'staff-arun'); // own day only
+
+  let res = await login(account('owner'));
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.body.token);
+  assert.equal(res.body.user.role, 'owner');
+
+  for (const role of ['customer', 'staff']) {
+    res = await login(account(role));
+    assert.equal(res.statusCode, 403, `${role} login must be rejected`);
+    assert.equal(res.body.code, 'OWNER_ONLY');
+    assert.equal(res.body.token, undefined);
   }
-  // Owner cannot use the staff day endpoint as a barber.
-  const res2 = fakeRes();
-  await staffController.getStaffDay(
-    { user: { _id: 'owner1', role: 'business' }, business, staffMember: arun }, res2, (e) => { throw e; }
-  );
-  assert.equal(res2.statusCode, 403);
+
+  res = await login(account('owner', false));
+  assert.equal(res.statusCode, 403); // deactivated owner
+  res = await login(account('owner'), 'wrong-password');
+  assert.equal(res.statusCode, 401);
 });
 
 test('conflicts: same barber blocked, other barber same time OK, duration overlap', async () => {
@@ -398,76 +319,60 @@ test('any-barber auto-assign: least-booked free qualified barber, rejects when a
   assert.equal(grid.find((s) => s.time === '10:30').available, true);
 });
 
-test('booking controller: double-booking rejected, any-barber persists assignment', async () => {
+test('guest booking: double-booking rejected, any-barber persists assignment + token', async () => {
   const { business } = salonFixture();
+  business.queueSettings = { maxDailyTokens: 100, maxQueuePerCustomer: 0, isPaused: false };
+  business.settings = { tokenPrefix: 'T-', queueMergePolicy: 'token_order' };
   const date = futureDateKey();
-  Business.findById = () => chain(business);
+  Business.findOne = () => chain(business);
   const booked = [{ _id: 'a1', timeSlot: '10:00', durationSnapshot: 30, staffId: 'staff-arun', service: 'Haircut' }];
   Appointment.find = () => chain(booked);
   let created = null;
-  Appointment.create = async (doc) => { created = { _id: 'new1', ...doc }; return created; };
-  const customer = { _id: 'cust1', name: 'Cust', phone: '', role: 'customer' };
+  let createdQueue = null;
+  Appointment.create = async (doc) => { created = { _id: 'new1', save: async () => created, ...doc }; return created; };
+  Queue.create = async (doc) => { createdQueue = { _id: 'q-new', ...doc }; return createdQueue; };
+  Queue.countDocuments = async () => 0;
+  Queue.find = () => chain([]);
+  Queue.findById = async () => createdQueue;
+  Counter.findOne = async () => ({ seq: 0 });
+  Counter.create = async (doc) => doc;
+  Counter.findOneAndUpdate = async () => ({ seq: 5 });
+  CustomerProfile.findOne = async () => null;
+  CustomerProfile.create = async (doc) => ({ _id: 'cp1', visitCount: 0, ...doc });
+  CustomerProfile.findById = async () => null;
+  Appointment.findById = async () => created;
+  Business.findById = () => chain(business);
   const book = async (body) => {
     const res = fakeRes();
-    await appointmentController.createAppointment({ user: customer, body }, res, (e) => { throw e; });
+    await guestController.bookGuest(
+      { body: { name: 'Guest', phone: '9876543210', ...body } }, res, (e) => { throw e; }
+    );
     return res;
   };
 
   // Same barber + time as existing booking -> 409, nothing created.
   created = null;
-  let res = await book({ business: 'biz1', service: 'Haircut', date, timeSlot: '10:00', staff: 'staff-arun' });
+  let res = await book({ service: 'Haircut', date, timeSlot: '10:00', staffId: 'staff-arun' });
   assert.equal(res.statusCode, 409);
   assert.equal(created, null);
 
-  // Other barber same time -> booked with that barber persisted.
-  res = await book({ business: 'biz1', service: 'Haircut', date, timeSlot: '10:00', staff: 'staff-bala' });
+  // Other barber same time -> booked with that barber + token persisted.
+  res = await book({ service: 'Haircut', date, timeSlot: '10:00', staffId: 'staff-bala' });
   assert.equal(res.statusCode, 201);
   assert.equal(created.staffId, 'staff-bala');
   assert.equal(created.staffName, 'Bala');
+  assert.equal(created.user, null, 'guest booking has no account');
+  assert.equal(created.customerPhone, '9876543210');
+  assert.equal(res.body.queue.tokenNumber, 5);
+  assert.equal(res.body.queue.tokenLabel, 'T-5');
+  assert.equal(createdQueue.appointment, 'new1');
 
   // Any barber at 10:00 -> auto-assigned to free Bala and persisted.
-  res = await book({ business: 'biz1', service: 'Haircut', date, timeSlot: '10:00' });
+  res = await book({ service: 'Haircut', date, timeSlot: '10:00' });
   assert.equal(res.statusCode, 201);
   assert.equal(created.staffId, 'staff-bala');
 
   // Unqualified barber for Shave -> 400.
-  res = await book({ business: 'biz1', service: 'Shave', date, timeSlot: '11:00', staff: 'staff-arun' });
+  res = await book({ service: 'Shave', date, timeSlot: '11:00', staffId: 'staff-arun' });
   assert.equal(res.statusCode, 400);
-});
-
-test('reschedule conflict rejected; free slot reschedules and keeps barber', async () => {
-  const { business } = salonFixture();
-  const date = futureDateKey();
-  Business.findById = () => chain(business);
-  Queue.findOne = async () => null;
-  const booked = [
-    { _id: 'a1', timeSlot: '10:00', durationSnapshot: 30, staffId: 'staff-arun', service: 'Haircut' },
-    { _id: 'a2', timeSlot: '12:00', durationSnapshot: 30, staffId: 'staff-arun', service: 'Haircut' },
-  ];
-  Appointment.find = () => chain(booked);
-  const appt = {
-    _id: 'a1', user: 'cust1', business: 'biz1', service: 'Haircut', serviceId: 'svc-haircut',
-    staffId: 'staff-arun', staffName: 'Arun', date: new Date(`${date}T00:00:00Z`),
-    timeSlot: '10:00', status: 'confirmed', tokenNumber: null,
-    save: async () => appt,
-  };
-  Appointment.findById = async () => appt;
-  const customer = { _id: 'cust1', name: 'Cust', role: 'customer' };
-
-  // Move onto Arun's 12:00 booking -> 409, original kept.
-  let res = fakeRes();
-  await appointmentController.rescheduleAppointment(
-    { user: customer, params: { id: 'a1' }, body: { date, timeSlot: '12:00' } }, res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 409);
-  assert.equal(appt.timeSlot, '10:00');
-
-  // Move to a free slot -> OK, barber kept.
-  res = fakeRes();
-  await appointmentController.rescheduleAppointment(
-    { user: customer, params: { id: 'a1' }, body: { date, timeSlot: '11:00' } }, res, (e) => { throw e; }
-  );
-  assert.equal(res.statusCode, 200);
-  assert.equal(appt.timeSlot, '11:00');
-  assert.equal(appt.staffId, 'staff-arun');
 });

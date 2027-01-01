@@ -175,7 +175,7 @@ function staffConflict(booked, staffDoc, range) {
  */
 async function checkBooking({ business, serviceDoc, staffDoc, date, timeSlot, excludeAppointmentId, AppointmentModel }) {
   if (!business) return { ok: false, status: 404, message: 'Business not found' };
-  if (business.isActive === false || (business.approvalStatus && business.approvalStatus !== 'approved')) {
+  if (business.isActive === false) {
     return { ok: false, status: 400, message: 'This business is not accepting bookings right now' };
   }
   if (business.businessStatus && business.businessStatus !== 'active') {

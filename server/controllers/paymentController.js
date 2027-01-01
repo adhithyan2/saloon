@@ -7,16 +7,29 @@ const { queueSnapshotFromAppointment } = require('../services/snapshotService');
 const { notifyUser } = require('../services/notificationService');
 const { estimateWaitMinutes } = require('../services/etaService');
 const { emitToBusiness, broadcastQueueRefresh } = require('../socket/queueHandler');
-const { checkQueueEntryAllowed, findOrCreateCustomerProfile, tokenLabel } = require('../services/queueService');
+const { checkQueueEntryAllowed, findOrCreateCustomerProfile, tokenLabel, normalizePhone } = require('../services/queueService');
 const Payment = require('../models/Payment');
 const { rupeesToPaise } = require('../utils/money');
 
+/**
+ * Owner-side advance verification + queue payment collection.
+ * Guests book without an account and pay at the salon (billing);
+ * there is no customer payment endpoint.
+ */
 // Phase 4: every advance movement also lands in the Payment ledger so a
 // verified advance can adjust into the bill and day-end totals reconcile.
 // Appointment payment fields remain the denormalised cache (Phase 0).
+// Guests pay at the salon and have no account: notifications go to the
+// booking phone. Legacy appointments keep their user recipient.
+function guestRecipient(appointment, queue) {
+  const phone = normalizePhone(appointment?.customerPhone || queue?.phone);
+  if (phone) return { _id: appointment?.user || queue?.user?._id || undefined, phone: `+91${phone}` };
+  return appointment?.user || queue?.user || null;
+}
+
 const ledgerMethod = (method) => {
   const m = String(method || '').trim().toLowerCase();
-  if (m === 'cash' || m === 'pay_at_business') return 'cash';
+  if (m === 'cash' || m === 'pay_at_salon') return 'cash';
   if (m === 'card') return 'card';
   return 'upi';
 };
@@ -58,29 +71,6 @@ async function upsertAdvancePayment(appointment, business, { status, method, ref
     return null; // ledger must never break the booking/payment flow
   }
 }
-
-function paymentConfigView(business, servicePrice) {
-  const payments = business.payments || {};
-  const gatewayConfigured = Boolean(payments.upiId || payments.paymentQr);
-  let advanceAmount = Number(payments.advanceAmount) || 0;
-  if (payments.advanceType === 'percentage' && servicePrice > 0) {
-    advanceAmount = Math.round((servicePrice * advanceAmount) / 100);
-  }
-  return {
-    requirePayment: Boolean(payments.requirePayment),
-    advanceType: payments.advanceType || 'fixed',
-    advanceAmount,
-    paymentMode: payments.paymentMode || 'both',
-    upiId: payments.upiId || '',
-    paymentQr: payments.paymentQr || '',
-    gatewayConfigured,
-  };
-}
-
-const isOnlineMethod = (method) => {
-  const m = String(method || '').trim().toLowerCase();
-  return m && m !== 'pay_at_business' && m !== 'cash';
-};
 
 async function createQueueForAppointment(appointment, business) {
   // Queue entry (and token issuance) only happens on the appointment day;
@@ -173,159 +163,6 @@ async function notifyAppointmentScheduled(appointment, business, recipient) {
   });
 }
 
-exports.getAppointmentPayment = async (req, res, next) => {
-  try {
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
-      return res.status(404).json({ message: 'Appointment not found' });
-    }
-    const isOwner = appointment.user.toString() === req.user._id.toString();
-    const isBusinessOwner =
-      req.user.role === 'business' &&
-      (await Business.exists({ _id: appointment.business, owner: req.user._id }));
-
-    if (!isOwner && !isBusinessOwner) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-
-    const business = await Business.findById(appointment.business).select(
-      'name payments timeSlots services'
-    );
-    if (!business) {
-      return res.status(404).json({ message: 'Business not found' });
-    }
-
-    const matchedService = (business.services || []).find(
-      (s) => s && String(s.name).trim().toLowerCase() === String(appointment.service).trim().toLowerCase()
-    );
-    const servicePrice = matchedService && Number(matchedService.price) > 0
-      ? Number(matchedService.price)
-      : 0;
-
-    res.json({
-      appointment: {
-        _id: appointment._id,
-        status: appointment.status,
-        paymentStatus: appointment.paymentStatus,
-        advanceAmount: Number(appointment.advanceAmount) || 0,
-        amount: Number(appointment.amount) || 0,
-        paymentMethod: appointment.paymentMethod || '',
-        paymentTransactionId: appointment.paymentTransactionId || '',
-        paymentInitiatedAt: appointment.paymentInitiatedAt || null,
-        paidAt: appointment.paidAt || null,
-        tokenNumber: appointment.tokenNumber || null,
-        servicePrice,
-      },
-      business: {
-        name: business.name,
-        ...paymentConfigView(business, servicePrice),
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-exports.payAppointment = async (req, res, next) => {
-  try {
-    const { method, transactionId } = req.body;
-
-    const appointment = await Appointment.findById(req.params.id);
-    if (!appointment) {
-      return res.status(404).json({ message: 'Appointment not found' });
-    }
-    if (appointment.user.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-    if (appointment.paymentStatus === 'paid') {
-      return res.status(400).json({ message: 'Payment for this appointment is already completed' });
-    }
-    if (!['pending', 'confirmed'].includes(appointment.status)) {
-      return res.status(400).json({
-        message: `Cannot pay for a ${appointment.status.replace('_', ' ')} appointment`,
-      });
-    }
-
-    const business = await Business.findById(appointment.business).select('name payments avgServiceTime staff settings queueSettings appointmentSettings services');
-    if (!business || !business.payments?.requirePayment) {
-      return res.status(400).json({ message: 'This business does not require an advance payment' });
-    }
-
-    const matchedService = (business.services || []).find(
-      (s) => s && String(s.name).trim().toLowerCase() === String(appointment.service).trim().toLowerCase()
-    );
-    const servicePrice = matchedService && Number(matchedService.price) > 0 ? Number(matchedService.price) : 0;
-    let advance = Number(business.payments.advanceAmount) || 0;
-    if (business.payments.advanceType === 'percentage' && servicePrice > 0) {
-      advance = Math.round((servicePrice * advance) / 100);
-    }
-
-    // Phase 0: enforce the business's configured payment mode.
-    const paymentMode = business.payments.paymentMode || 'both';
-    if (paymentMode === 'online' && !isOnlineMethod(method)) {
-      return res.status(400).json({ message: 'This business requires online advance payment' });
-    }
-    if (paymentMode === 'pay_at_business' && isOnlineMethod(method)) {
-      return res.status(400).json({ message: 'This business collects the advance at the business' });
-    }
-    if (isOnlineMethod(method) && !String(transactionId || '').trim()) {
-      return res.status(400).json({ message: 'Please enter the UPI transaction ID' });
-    }
-
-    if (isOnlineMethod(method)) {
-      appointment.paymentMethod = String(method).trim();
-      appointment.paymentTransactionId = String(transactionId || '').trim();
-      appointment.paymentInitiatedAt = new Date();
-      appointment.paymentStatus = 'pending';
-      await appointment.save();
-      await upsertAdvancePayment(appointment, business, {
-        status: 'pending', method, reference: transactionId, amountRupees: advance,
-      });
-
-      await notifyUser({
-        user: req.user,
-        business,
-        appointment: appointment._id,
-        type: 'payment_pending_verification',
-        templateData: {
-          businessName: business.name || 'the business',
-          amount: advance,
-        },
-      });
-
-      return res.json({
-        appointment,
-        awaitingVerification: true,
-        message: 'Payment details submitted. The business will confirm your payment before you get a token.',
-      });
-    }
-
-    const counterMethod = String(method || 'pay_at_business').trim();
-    appointment.paymentMethod = counterMethod;
-    appointment.paymentStatus = 'pending';
-    appointment.paymentInitiatedAt = new Date();
-    if (appointment.status === 'pending') {
-      appointment.status = 'confirmed'; // advance bookings stay 'confirmed' (Phase 0)
-    }
-    await appointment.save();
-
-    const queue = await createQueueForAppointment(appointment, business);
-    if (queue) {
-      await notifyBookingConfirmed(appointment, business, queue, req.user);
-    } else if (!isTodayIST(appointment.date)) {
-      await notifyAppointmentScheduled(appointment, business, req.user);
-    }
-
-    res.json({
-      appointment,
-      payAtBusiness: true,
-      message: 'Booking confirmed. The advance will be collected at the business.',
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
 exports.verifyAppointmentPayment = async (req, res, next) => {
   try {
     const { status } = req.body;
@@ -383,9 +220,9 @@ exports.verifyAppointmentPayment = async (req, res, next) => {
 
     const queue = await createQueueForAppointment(appointment, business);
     if (queue) {
-      await notifyBookingConfirmed(appointment, business, queue, appointment.user);
+      await notifyBookingConfirmed(appointment, business, queue, guestRecipient(appointment, queue));
     } else if (!isTodayIST(appointment.date)) {
-      await notifyAppointmentScheduled(appointment, business, appointment.user);
+      await notifyAppointmentScheduled(appointment, business, guestRecipient(appointment, null));
     }
 
     emitToBusiness(business._id, 'queue-refresh', { refresh: true, timestamp: new Date() });
@@ -426,7 +263,7 @@ exports.collectQueuePayment = async (req, res, next) => {
         if (amount !== undefined && Number(amount) >= 0) {
           appointment.paymentStatus = 'paid';
           appointment.amount = Number(amount);
-          appointment.paymentMethod = String(method || 'pay_at_business').trim();
+          appointment.paymentMethod = String(method || 'pay_at_salon').trim();
           appointment.paymentTransactionId = '';
           appointment.paymentInitiatedAt = appointment.paymentInitiatedAt || new Date();
           appointment.paidAt = new Date();
@@ -441,7 +278,7 @@ exports.collectQueuePayment = async (req, res, next) => {
 
     if (appointment) {
       await notifyUser({
-        user: queue.user,
+        user: guestRecipient(appointment, queue),
         business,
         queue,
         appointment: appointment._id,

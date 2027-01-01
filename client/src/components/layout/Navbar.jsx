@@ -2,13 +2,12 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
-import { useTheme } from '../../context/ThemeContext';
 import Avatar from '../ui/Avatar';
-import { HiOutlineSearch, HiOutlineBell, HiOutlineUser, HiOutlineLogout, HiOutlineMenu, HiOutlineSun, HiOutlineMoon } from 'react-icons/hi';
+import { HiOutlineBell, HiOutlineUser, HiOutlineLogout, HiOutlineMenu } from 'react-icons/hi';
+import SalonBrand from './SalonBrand';
 
 export default function Navbar({ onMenuClick, onToggleSidebar }) {
   const { user, logout } = useAuth();
-  const { toggleTheme, isDark } = useTheme();
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -30,19 +29,11 @@ export default function Navbar({ onMenuClick, onToggleSidebar }) {
           <HiOutlineMenu className="w-5 h-5" />
         </button>
 
-        <img src="/queuebook-logo.png" alt="QueueBook" className="h-8 w-auto object-contain bg-white rounded-lg px-2 py-1" />
+        <SalonBrand />
 
         <div className="flex items-center gap-1">
-          <button className="p-2 rounded-xl text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
-            <HiOutlineSearch className="w-5 h-5" />
-          </button>
 
-          <button onClick={toggleTheme}
-            className="p-2 rounded-xl text-zinc-400 hover:text-zinc-600 dark:hover:text-amber-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
-            {isDark ? <HiOutlineSun className="w-5 h-5" /> : <HiOutlineMoon className="w-5 h-5" />}
-          </button>
-
-          <Link to={`${user?.role === 'business' ? '/business' : '/customer'}/notifications`}
+          <Link to="/owner/messages"
             className="relative p-2 rounded-xl text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
             <HiOutlineBell className="w-5 h-5" />
             <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full ring-2 ring-white dark:ring-zinc-900" />
@@ -68,7 +59,7 @@ export default function Navbar({ onMenuClick, onToggleSidebar }) {
                     <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{user?.name}</p>
                     <p className="text-xs text-zinc-400 mt-0.5">{user?.email}</p>
                   </div>
-                  <Link to={user?.role === 'business' ? '/business/profile' : '/customer/profile'} onClick={() => setShowDropdown(false)}
+                  <Link to="/owner/profile" onClick={() => setShowDropdown(false)}
                     className="flex items-center gap-3 px-4 py-2.5 text-sm text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors">
                     <HiOutlineUser className="w-4 h-4" /> Profile
                   </Link>

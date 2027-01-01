@@ -5,14 +5,13 @@ const Bill = require('../models/Bill');
 const Review = require('../models/Review');
 const { normalizePhone, phoneVariants } = require('../services/queueService');
 const {
-  recomputeProfile, mergeProfiles, linkProfileToRegisteredUser,
-  submitReview, refreshBusinessRating,
+  recomputeProfile, mergeProfiles, refreshBusinessRating,
 } = require('../services/customerService');
 
 /**
- * Phase 5: salon customer directory + profile history (owner-only;
- * barbers get only the minimal repeat-customer hint via lookup),
- * owner review reply/hide, and customer post-visit review submission.
+ * Phase 5: salon customer directory + profile history (owner-only)
+ * and owner review reply/hide. Customers are guests recognised by
+ * phone; review submission is the phone-verified guest endpoint.
  */
 
 function fail(res, err) {
@@ -67,7 +66,7 @@ exports.listCustomers = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// GET /business/customers/lookup?phone= — repeat-customer hint (owner/barber).
+// GET /owner/customers/lookup?phone= — repeat-customer hint (owner).
 exports.lookupCustomer = async (req, res, next) => {
   try {
     const normalized = normalizePhone(req.query.phone);
@@ -115,7 +114,6 @@ exports.createCustomer = async (req, res, next) => {
       preferences: String(preferences || '').slice(0, 2000),
       tags: Array.isArray(tags) ? tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 20) : [],
     });
-    profile = await linkProfileToRegisteredUser(profile).catch(() => profile);
     return res.status(201).json({ customer: profileView(profile) });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ message: 'A customer with this phone already exists' });
@@ -174,8 +172,7 @@ exports.updateCustomer = async (req, res, next) => {
       profile.tags = Array.isArray(tags) ? tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 20) : [];
     }
     await profile.save();
-    const linked = await linkProfileToRegisteredUser(profile).catch(() => profile);
-    res.json({ customer: profileView(linked) });
+    res.json({ customer: profileView(profile) });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ message: 'A customer with this phone already exists' });
     return next(err);
@@ -193,16 +190,6 @@ exports.mergeCustomer = async (req, res, next) => {
       targetId: profile._id,
     });
     res.json({ customer: profileView(merged) });
-  } catch (err) { fail(res, err) || next(err); }
-};
-
-// POST /business/customers/:id/link-user — link/merge by registered phone.
-exports.linkCustomerUser = async (req, res, next) => {
-  try {
-    const profile = await loadOwnProfile(req, res);
-    if (!profile) return;
-    const linked = await linkProfileToRegisteredUser(profile);
-    res.json({ customer: profileView(linked), linked: Boolean(linked.user) });
   } catch (err) { fail(res, err) || next(err); }
 };
 
@@ -248,51 +235,5 @@ exports.hideReview = async (req, res, next) => {
     await review.save();
     const { rating, reviewCount } = await refreshBusinessRating(req.business._id);
     res.json({ review, rating, reviewCount });
-  } catch (err) { next(err); }
-};
-
-// --- Customer review submission ----------------------------------------------
-
-// POST /customer/reviews { queueId?, appointmentId?, rating, comment }
-exports.createReview = async (req, res, next) => {
-  try {
-    if (req.user.role !== 'customer') {
-      return res.status(403).json({ message: 'Only customers can review a visit' });
-    }
-    const { queueId, appointmentId, rating, comment } = req.body || {};
-    const review = await submitReview({ user: req.user, queueId, appointmentId, rating, comment });
-    return res.status(201).json({ review });
-  } catch (err) { return fail(res, err) || next(err); }
-};
-
-// GET /customer/reviews/reviewable — completed visits not yet reviewed + mine.
-exports.reviewableVisits = async (req, res, next) => {
-  try {
-    const [queues, appointments, mine] = await Promise.all([
-      Queue.find({ user: req.user._id, status: 'completed' })
-        .populate('business', 'name').sort({ completedAt: -1 }).limit(50),
-      Appointment.find({ user: req.user._id, status: 'completed' })
-        .populate('business', 'name').sort({ date: -1 }).limit(50),
-      Review.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50),
-    ]);
-    const reviewedKeys = new Set(mine.map((r) => r.visitKey).filter(Boolean));
-    const queueAppointmentIds = new Set(queues.map((q) => q.appointment && String(q.appointment._id || q.appointment)).filter(Boolean));
-    const visits = [
-      ...queues.map((q) => ({
-        queueId: q._id, appointmentId: q.appointment || null,
-        businessName: q.business?.name || '', serviceName: q.serviceName || '',
-        barberName: q.staffName || '', completedAt: q.completedAt || q.queueDate,
-        reviewed: reviewedKeys.has(`queue:${q._id}`),
-      })),
-      ...appointments
-        .filter((a) => !queueAppointmentIds.has(String(a._id)))
-        .map((a) => ({
-          queueId: null, appointmentId: a._id,
-          businessName: a.business?.name || '', serviceName: a.serviceName || a.service || '',
-          barberName: a.staffName || '', completedAt: a.date,
-          reviewed: reviewedKeys.has(`appointment:${a._id}`),
-        })),
-    ].sort((a, b) => new Date(b.completedAt) - new Date(a.completedAt));
-    res.json({ visits, reviews: mine });
   } catch (err) { next(err); }
 };

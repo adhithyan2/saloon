@@ -237,7 +237,7 @@ test('directory: search by phone/name, sort, pagination; duplicate phone 409', a
   CustomerProfile.find = fake.find;
   CustomerProfile.countDocuments = fake.countDocuments;
   CustomerProfile.findOne = fake.findOne;
-  const req = (query) => ({ user: { _id: 'owner1', role: 'business' }, business: { _id: 'biz1' }, query, body: {}, params: {} });
+  const req = (query) => ({ user: { _id: 'owner1', role: 'owner' }, business: { _id: 'biz1' }, query, body: {}, params: {} });
 
   let res = fakeRes();
   await profileController.listCustomers(req({ search: '98765' }), res, (e) => { throw e; });
@@ -264,7 +264,7 @@ test('directory: search by phone/name, sort, pagination; duplicate phone 409', a
   assert.equal(res.body.customer._id, 'p1');
 });
 
-test('lookup hint recognises repeat walk-in; cross-business profile 403; barber directory denied', async () => {
+test('lookup hint recognises repeat walk-in; cross-business profile 403; non-owner directory denied', async () => {
   const profile = doc({
     _id: 'p1', business: 'biz1', name: 'Ravi', phone: '9876543210',
     visitCount: 4, lastVisitAt: new Date('2027-01-02'), preferences: 'Skin fade',
@@ -275,7 +275,7 @@ test('lookup hint recognises repeat walk-in; cross-business profile 403; barber 
 
   let res = fakeRes();
   await profileController.lookupCustomer(
-    { user: { _id: 'barber1', role: 'staff' }, business: { _id: 'biz1' }, query: { phone: '9876543210' } },
+    { user: { _id: 'owner1', role: 'owner' }, business: { _id: 'biz1' }, query: { phone: '9876543210' } },
     res, (e) => { throw e; }
   );
   assert.equal(res.body.customer.visitCount, 4);
@@ -284,12 +284,12 @@ test('lookup hint recognises repeat walk-in; cross-business profile 403; barber 
 
   res = fakeRes();
   await profileController.getCustomer(
-    { user: { _id: 'owner2', role: 'business' }, business: { _id: 'biz2' }, params: { id: 'p1' }, query: {} },
+    { user: { _id: 'owner2', role: 'owner' }, business: { _id: 'biz2' }, params: { id: 'p1' }, query: {} },
     res, (e) => { throw e; }
   );
   assert.equal(res.statusCode, 403);
 
-  // Directory routes sit behind requireOwner: barber is denied.
+  // Directory routes sit behind requireOwner: non-owner is denied.
   res = fakeRes();
   let nextCalled = false;
   requireOwner({ user: { role: 'staff' } }, res, () => { nextCalled = true; });

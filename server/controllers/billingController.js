@@ -16,18 +16,14 @@ const {
 } = require('../services/billingService');
 
 /**
- * Phase 4 billing endpoints. Owner: everything in own business.
- * Barber (staff): create bill + record payment for own customers only,
- * list/view own bills; no refunds, void, advances queue, or day-end.
- * requireBusinessAccess attaches req.business (+ req.staffMember).
+ * Phase 4 billing endpoints. Owner-only: everything in own salon
+ * (barbers have no login). requireBusinessAccess attaches req.business.
  */
 
 function fail(res, err) {
   if (err && err.status) return res.status(err.status).json({ message: err.message });
   throw err;
 }
-
-const isStaff = (req) => req.user.role === 'staff';
 
 async function loadBill(req, res) {
   const bill = await Bill.findById(req.params.id);
@@ -37,10 +33,6 @@ async function loadBill(req, res) {
   }
   if (String(bill.business) !== String(req.business._id)) {
     res.status(403).json({ message: 'Not authorized for this bill' });
-    return null;
-  }
-  if (isStaff(req) && String(bill.barberId || '') !== String(req.user.staffId || '')) {
-    res.status(403).json({ message: 'You can only access your own bills' });
     return null;
   }
   return bill;
@@ -185,13 +177,10 @@ exports.createStandaloneBill = async (req, res, next) => {
       }).catch(() => null);
       profile = found?._id || null;
     }
-    // Barbers bill only under their own name; owner may pick any barber.
-    let barberId = body.barberId || null;
+    // Owner bills under the barber who did the work.
+    const barberId = body.barberId || null;
     let barberName = body.barberName || '';
-    if (isStaff(req)) {
-      barberId = req.user.staffId;
-      barberName = req.staffMember?.name || barberName;
-    } else if (barberId && !barberName) {
+    if (barberId && !barberName) {
       barberName = (business.staff || []).find((s) => String(s._id) === String(barberId))?.name || '';
     }
     const { bill, payments } = await createBill({
@@ -215,12 +204,11 @@ exports.createStandaloneBill = async (req, res, next) => {
   }
 };
 
-/** GET /business/bills?status=&scope=today|all&dues=1 */
+/** GET /owner/bills?status=&scope=today|all&dues=1 */
 exports.listBills = async (req, res, next) => {
   try {
     const business = req.business;
     const filter = { business: business._id };
-    if (isStaff(req)) filter.barberId = req.user.staffId;
     if (req.query.status) filter.status = req.query.status;
     if (req.query.dues === '1') {
       filter.balanceDuePaise = { $gt: 0 };
@@ -364,7 +352,7 @@ exports.voidBill = async (req, res, next) => {
   }
 };
 
-/** GET /business/dues — open balances, oldest first. */
+/** GET /owner/dues — open balances, oldest first. */
 exports.listDues = async (req, res, next) => {
   try {
     const filter = {
@@ -372,7 +360,6 @@ exports.listDues = async (req, res, next) => {
       balanceDuePaise: { $gt: 0 },
       status: { $in: ['draft', 'partial'] },
     };
-    if (isStaff(req)) filter.barberId = req.user.staffId;
     let query = Bill.find(filter);
     if (typeof query?.sort === 'function') query = query.sort({ createdAt: 1 });
     if (typeof query?.limit === 'function') query = query.limit(200);

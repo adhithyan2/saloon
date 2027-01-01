@@ -6,7 +6,11 @@ const mongoose = require('mongoose');
  * have no visitKey and stay visible.
  */
 const reviewSchema = new mongoose.Schema({
-  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  // Guest reviews have no account: user is null, identity is the
+  // phone-verified completed visit + customerName/customerProfile.
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  customerName: { type: String, default: '', trim: true, maxlength: 80 },
+  customerProfile: { type: mongoose.Schema.Types.ObjectId, ref: 'CustomerProfile', default: null },
   business: { type: mongoose.Schema.Types.ObjectId, ref: 'Business', required: true },
   rating: { type: Number, required: true, min: 1, max: 5 },
   comment: { type: String, default: '', maxlength: 1000 },

@@ -28,62 +28,62 @@ const TITLES = {
   appointment_reminder: 'Appointment reminder',
   payment_received: 'Payment received',
   payment_pending_verification: 'Payment awaiting confirmation',
-  welcome: 'Welcome to QueueBook',
+  welcome: 'Welcome to the salon',
 };
 
 const TEMPLATES = {
   otp: ({ otp }) =>
-    `QueueBook: Your verification code is ${otp}. It expires in 10 minutes.`,
+    `Your verification code is ${otp}. It expires in 10 minutes.`,
   booking_confirmed: ({ businessName, tokenNumber, peopleAhead, waitTime }) =>
-    `QueueBook: Your booking at ${businessName} is confirmed.\n` +
+    `Your booking at ${businessName} is confirmed.\n` +
     `Token: ${tokenNumber}\n` +
     `${peopleAhead} people ahead of you.\n` +
     (waitTime != null ? `Estimated waiting time: ${waitTime} minutes.\n` : '') +
     `We'll notify you when your turn is near.`,
   appointment_scheduled: ({ businessName, date, timeSlot, startTime, endTime, arriveBy, staffName }) =>
-    `QueueBook: Your appointment at ${businessName} is confirmed.\n` +
+    `Your appointment at ${businessName} is confirmed.\n` +
     `Appointment: ${timeSlot || ''}${staffName ? ` | Staff: ${staffName}` : ''}\n` +
     `Expected service: ${startTime || ''} – ${endTime || ''}\n` +
     `Please arrive by ${arriveBy || timeSlot || ''}.`,
   appointment_checked_in: ({ businessName, tokenNumber, peopleAhead, waitTime, late }) =>
-    `QueueBook: You are checked in at ${businessName}.\n` +
+    `You are checked in at ${businessName}.\n` +
     `Token: ${tokenNumber}\n` +
     `${peopleAhead} people ahead of you.\n` +
     (waitTime != null ? `Estimated waiting time: ${waitTime} minutes.\n` : '') +
     (late ? `Note: You arrived after your appointment window. Please check in with the staff.\n` : '') +
     `We'll notify you when your turn is near.`,
   position_update: ({ businessName, peopleAhead, waitTime }) =>
-    `QueueBook: Queue position update at ${businessName}.\n` +
+    `Queue position update at ${businessName}.\n` +
     `${peopleAhead} people ahead of you.\n` +
     (waitTime != null ? `Estimated waiting time: ${waitTime} minutes.` : ''),
   turn_coming: ({ businessName, minutes }) =>
     minutes != null
-      ? `QueueBook Alert: Your turn is approaching.\nPlease reach ${businessName} within approximately ${minutes} minutes.`
-      : `QueueBook Alert: Your turn at ${businessName} is approaching.\nPlease stay close.`,
+      ? `Your turn is approaching.\nPlease reach ${businessName} within approximately ${minutes} minutes.`
+      : `Your turn at ${businessName} is approaching.\nPlease stay close.`,
   one_ahead: ({ businessName }) =>
-    `QueueBook Alert: Only 1 person ahead of you at ${businessName}.\n` +
+    `Only 1 person ahead of you at ${businessName}.\n` +
     `Please get ready for your turn.`,
   turn_now: ({ businessName, tokenNumber }) =>
-    `QueueBook Alert: Your turn is now.\n` +
+    `Your turn is now.\n` +
     `Please reach ${businessName} immediately. Token ${tokenNumber} is being served.`,
   completed: ({ businessName }) =>
-    `QueueBook: Your visit to ${businessName} has been completed.\n` +
-    `Thank you for using QueueBook!`,
+    `Your visit to ${businessName} has been completed.\n` +
+    `Thank you for visiting!`,
   cancelled: ({ businessName, tokenNumber }) =>
-    `QueueBook: Your token ${tokenNumber} at ${businessName} has been cancelled.`,
+    `Your token ${tokenNumber} at ${businessName} has been cancelled.`,
   rescheduled: ({ businessName, date, timeSlot }) =>
-    `QueueBook: Your appointment at ${businessName} has been rescheduled to ${date} at ${timeSlot}.`,
+    `Your appointment at ${businessName} has been rescheduled to ${date} at ${timeSlot}.`,
   appointment_reminder: ({ businessName, date, timeSlot }) =>
-    `QueueBook Reminder: Your appointment at ${businessName} is on ${date} at ${timeSlot}.\n` +
+    `Reminder: Your appointment at ${businessName} is on ${date} at ${timeSlot}.\n` +
     `We'll notify you when your turn is near.`,
   payment_received: ({ businessName, amount, tokenNumber }) =>
-    `QueueBook: Advance payment of ₹${amount} received for your booking at ${businessName}` +
+    `Advance payment of ₹${amount} received for your booking at ${businessName}` +
     `${tokenNumber ? ` (Token ${tokenNumber})` : ''}.`,
   payment_pending_verification: ({ businessName, amount }) =>
-    `QueueBook: Your advance payment of ₹${amount} for ${businessName} has been submitted. ` +
-    `The business will confirm it before you receive your token.`,
+    `Your advance payment of ₹${amount} for ${businessName} has been submitted. ` +
+    `The salon will confirm it before you receive your token.`,
   welcome: ({ businessName }) =>
-    `QueueBook: Welcome! Your verified number is set up for queue notifications.`,
+    `Welcome! Your verified number is set up for queue notifications.`,
 };
 
 function formatDate(date) {
@@ -102,7 +102,7 @@ async function sendViaProvider({ to, body, channel, sensitive = false }) {
     const shown = sensitive ? '(redacted)' : body.split('\n').join(' | ');
     // Phase 7: mask the recipient — full phone numbers are PII in logs.
     const masked = String(to).replace(/.(?=.{2})/g, '*');
-    console.log(`[QueueBook ${channel}] to=${masked} :: ${shown}`);
+    console.log(`[salon ${channel}] to=${masked} :: ${shown}`);
     return { ok: true, provider: 'console', messageId: '' };
   }
 
@@ -140,7 +140,7 @@ function logMessage({ user, business, queue, appointment, channel, to, type, con
     channel,
     to: to || '',
     type,
-    content: type === 'otp' ? 'QueueBook: verification code sent (redacted)' : (content || ''),
+    content: type === 'otp' ? 'verification code sent (redacted)' : (content || ''),
     status,
     provider: provider || 'console',
     providerMessageId: providerMessageId || '',
@@ -171,7 +171,7 @@ async function createInAppNotification({ user, title, message, type, data }) {
  */
 async function notifyUser({ user, business, queue, appointment, type, templateData, channel }) {
   const safeChannel = channel || smsChannel();
-  const title = TITLES[type] || 'QueueBook';
+  const title = TITLES[type] || process.env.SALON_NAME || "Men's Salon";
   const body = TEMPLATES[type]?.(templateData || {}) || '';
 
   await createInAppNotification({

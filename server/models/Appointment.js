@@ -1,7 +1,9 @@
 const mongoose = require('mongoose');
 
 const appointmentSchema = new mongoose.Schema({
-  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  // Guest bookings have no account: user is null and identity is the
+  // customerName/customerPhone + customerProfile snapshot below.
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   business: { type: mongoose.Schema.Types.ObjectId, ref: 'Business', required: true },
   // Legacy service name string (kept for historical records / existing readers).
   service: { type: String, required: true },
@@ -9,13 +11,23 @@ const appointmentSchema = new mongoose.Schema({
   // mode silently dropped. All optional/defaulted for backward compatibility.
   serviceId: { type: mongoose.Schema.Types.ObjectId },
   serviceName: { type: String, default: '' },
+  // Haircut-style snapshot (config/haircutStyles.js catalogue id/name/
+  // image copied at booking time; '' = no style picked). Additive:
+  // legacy bookings simply have no style.
+  styleId: { type: String, default: '' },
+  styleName: { type: String, default: '' },
+  styleImage: { type: String, default: '' },
+  // Customer selfie shared ONLY with explicit consent in the style
+  // finder ('' = not shared; photo stayed on the customer's device).
+  customerPhotoUrl: { type: String, default: '' },
   priceSnapshot: { type: Number },
   durationSnapshot: { type: Number },
   staffId: { type: mongoose.Schema.Types.ObjectId },
   staffName: { type: String, default: '' },
   date: { type: Date, required: true },
   timeSlot: { type: String, required: true },
-  // Issued only at queue entry (check-in / join), never at booking time.
+  // Issued at queue entry. Guest slot bookings enter that date's queue
+  // immediately, so they carry their token from booking time.
   tokenNumber: { type: Number, default: null },
   bookingType: { type: String, enum: ['today', 'advance'], default: 'advance' },
   status: {

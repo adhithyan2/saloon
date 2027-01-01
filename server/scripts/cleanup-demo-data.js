@@ -1,18 +1,17 @@
 /**
- * DEVELOPMENT-ONLY cleanup script.
+ * Legacy demo-data cleanup script.
  *
- * Deletes every `QB Demo` business and all related records created by the
- * dev-seed scripts (dev-seed-compare.js / dev-seed-profile.js / dev-seed-crowd.js):
- *   - QB Demo businesses
- *   - their appointments, queues, reviews, notifications, message logs
- *   - demo user accounts (email starts with `qb-demo-`)
+ * Deletes placeholder/demo salon records from earlier development seeds
+ * (names starting with PLACEHOLDER or QB Demo, demo users qb-demo-*),
+ * plus all related records. The standalone setup placeholders
+ * (Haircut/Barber 1 etc. on the real salon) are NOT touched — edit
+ * those in the owner profile instead.
  *
- * Usage (Phase 7: dry-run by default):
+ * Usage (dry-run by default):
  *   node scripts/cleanup-demo-data.js                    # dry run, deletes nothing
- *   node scripts/cleanup-demo-data.js --apply            # delete demo/placeholder records
+ *   node scripts/cleanup-demo-data.js --apply            # delete demo records
  *   node scripts/cleanup-demo-data.js --apply --allow-production
  *                                                        # required in production
- * Also removes the Phase 1 PLACEHOLDER salon seed business.
  */
 
 require('dotenv').config();
@@ -55,7 +54,7 @@ async function main() {
 
   const businesses = await Business.find({ name: DEMO_NAME_REGEX }).select('_id name');
   const businessIds = businesses.map((b) => b._id);
-  console.log(`[cleanup-demo-data] Found ${businessIds.length} demo businesses:`);
+  console.log(`[cleanup-demo-data] Found ${businessIds.length} demo salons:`);
   businesses.forEach((b) => console.log(`  - ${b.name} (${b._id})`));
 
   const demoUsers = await User.find({ email: DEMO_EMAIL_REGEX }).select('_id email');

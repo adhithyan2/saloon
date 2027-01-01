@@ -23,15 +23,9 @@ const ICONS = {
   system: HiOutlineBell,
 };
 
-function routeFor(role, type) {
-  if (role === 'business') {
-    if (type === 'appointment') return '/business/dashboard';
-    if (type === 'queue') return '/business/queue';
-    return '/business/dashboard';
-  }
-  if (type === 'appointment') return '/customer/appointments';
-  if (type === 'queue') return '/customer/queue';
-  return '/customer/notifications';
+function routeFor(_role, type) {
+  if (type === 'queue') return '/owner/queue';
+  return '/owner/dashboard';
 }
 
 export default function NotificationToasts() {

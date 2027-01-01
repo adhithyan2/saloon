@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { corsOrigins, isOriginAllowed, productionEnvProblems, salonMode } = require('../config/env');
+const { corsOrigins, isOriginAllowed, productionEnvProblems } = require('../config/env');
 const storage = require('../services/storageService');
 const { planBackup } = require('../scripts/backup');
 const { parseRestoreArgs, restoreRefusal } = require('../scripts/restore');
@@ -31,8 +31,6 @@ test('production env validation fails fast on missing/weak config', () => {
     NODE_ENV: 'production', MONGODB_URI: 'x', JWT_SECRET: 'x'.repeat(32),
     CLIENT_URL: 'https://a.example.com', STORAGE_DRIVER: 'local',
   }), []);
-  assert.equal(salonMode({ SALON_MODE: 'true' }), true);
-  assert.equal(salonMode({}), false);
 });
 
 test('S3 SigV4 signing produces a well-formed Authorization header', () => {
@@ -94,7 +92,7 @@ test('unknown storage driver is rejected, local remains the default', async () =
 test('backup plan is timestamped and restore guards refuse unsafe runs', () => {
   const plan = planBackup({ env: { MONGODB_URI: 'x', BACKUP_DIR: '/tmp/bk' }, now: new Date('2027-01-01T10:00:00Z'), argv: ['--dry-run'] });
   assert.equal(plan.dryRun, true);
-  assert.match(plan.file, /queuebook-2027-01-01T10-00-00-000Z\.archive\.gz$/);
+  assert.match(plan.file, /salon-2027-01-01T10-00-00-000Z\.archive\.gz$/);
 
   const noConfirm = parseRestoreArgs(['--archive=/tmp/a.gz']);
   assert.match(restoreRefusal(noConfirm, { MONGODB_URI: 'x' }), /confirm-restore/);

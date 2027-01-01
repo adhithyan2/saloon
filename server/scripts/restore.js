@@ -2,7 +2,7 @@
  * Phase 7: restore a backup archive created by scripts/backup.js.
  *
  * Usage:
- *   node scripts/restore.js --archive=backups/queuebook-<ts>.archive.gz --dry-run
+ *   node scripts/restore.js --archive=backups/salon-<ts>.archive.gz --dry-run
  *   node scripts/restore.js --archive=... --confirm-restore [--drop]
  *
  * Guards:

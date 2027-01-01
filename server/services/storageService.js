@@ -1,5 +1,5 @@
 /**
- * QueueBook — Storage abstraction for uploaded images.
+ * Salon — Storage abstraction for uploaded images.
  *
  * Drivers (STORAGE_DRIVER env):
  *   local (default) — files under <server>/uploads, served at /uploads.
@@ -72,8 +72,8 @@ async function fileBuffer(file) {
 }
 
 function assertCanDelete(ownerId, requester) {
-  const isAdmin = requester?.role === 'admin';
-  if (!isAdmin && (!ownerId || String(ownerId) !== String(requester?._id))) {
+  const isOwner = requester?.role === 'owner';
+  if (!isOwner && (!ownerId || String(ownerId) !== String(requester?._id))) {
     const err = new Error('Not authorized to delete this image');
     err.statusCode = 403;
     throw err;

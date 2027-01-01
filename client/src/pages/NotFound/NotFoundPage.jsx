@@ -1,20 +1,20 @@
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { HiOutlineExclamation } from 'react-icons/hi';
+import { HiOutlineScissors } from 'react-icons/hi2';
 
 export default function NotFoundPage() {
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="min-h-screen bg-zinc-50 dark:bg-[#09090b] flex items-center justify-center p-8">
-      <div className="text-center">
-        <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-5">
-          <HiOutlineExclamation className="w-8 h-8 text-primary" />
-        </div>
-        <h1 className="text-5xl font-bold text-zinc-900 dark:text-zinc-100 tracking-tight mb-2">404</h1>
-        <p className="text-zinc-500 dark:text-zinc-400 mb-6">Page not found</p>
-        <Link to="/" className="inline-block px-5 py-2.5 bg-primary text-white text-sm font-semibold rounded-xl hover:bg-primary-dark transition-colors">
-          Back to Dashboard
+    <div className="min-h-screen bg-[#0c0a08] flex items-center justify-center p-4">
+      <div className="glass-card rounded-[28px] p-9 max-w-sm w-full text-center">
+        <span className="inline-flex w-14 h-14 rounded-2xl gradient-primary items-center justify-center">
+          <HiOutlineScissors className="w-7 h-7" />
+        </span>
+        <h1 className="mt-4 text-xl font-extrabold text-zinc-50">Page not found</h1>
+        <p className="text-sm text-zinc-400 mt-1.5">This chair is empty. Head back and book your haircut.</p>
+        <Link to="/book" className="mt-6 inline-flex px-6 py-3 rounded-2xl gradient-primary font-bold hover:brightness-110 transition">
+          Book a haircut
         </Link>
+        <Link to="/" className="mt-3 block text-sm font-semibold text-amber-300">Go to home</Link>
       </div>
-    </motion.div>
+    </div>
   );
 }

@@ -10,8 +10,9 @@ const {
 } = require('../services/reportService');
 
 /**
- * Phase 6 reports + expenses. Owner-only except barber performance, where
- * a barber sees only their own row. Sales basis: see reportService header
+ * Phase 6 reports + expenses. Owner-only (barbers have no login; the
+ * barber-performance report is the owner's view of every barber).
+ * Sales basis: see reportService header
  * (collected net of refunds headline, billed shown separately).
  */
 
@@ -74,7 +75,7 @@ exports.getMonthlyPL = async (req, res, next) => {
   }
 };
 
-/** GET /business/reports/barbers?from=&to= — barber sees own row only. */
+/** GET /owner/reports/barbers?from=&to= — every barber's row. */
 exports.getBarberPerformance = async (req, res, next) => {
   try {
     const range = parseRange(req.query);
@@ -90,22 +91,6 @@ exports.getBarberPerformance = async (req, res, next) => {
     const result = barberPerformance({
       business: req.business, bills, queueEntries, start: range.start, end: range.end,
     });
-    if (req.user.role === 'staff') {
-      const own = result.barbers.filter(
-        (b) => String(b.barberId || '') === String(req.user.staffId || '')
-      );
-      return res.json({
-        from: range.from,
-        to: range.to,
-        barbers: own,
-        totals: {
-          servicesCompleted: own.reduce((s, r) => s + r.servicesCompleted, 0),
-          revenuePaise: own.reduce((s, r) => s + r.revenuePaise, 0),
-          collectedRevenuePaise: own.reduce((s, r) => s + r.collectedRevenuePaise, 0),
-          commissionPaise: own.reduce((s, r) => s + r.commissionPaise, 0),
-        },
-      });
-    }
     return res.json({ from: range.from, to: range.to, ...result });
   } catch (err) {
     return next(err);

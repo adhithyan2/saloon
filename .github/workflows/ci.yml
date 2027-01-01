@@ -47,10 +47,6 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - run: npm ci
       - run: npm run build
-      - name: Build in salon mode
-        run: npm run build
-        env:
-          VITE_SALON_MODE: 'true'
       - name: Dependency audit (client)
         run: npm audit --audit-level=high
         continue-on-error: true

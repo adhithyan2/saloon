@@ -1,13 +1,14 @@
 {
-  "name": "queuebook",
+  "name": "mens-salon",
   "version": "1.0.0",
-  "description": "QueueBook - Smart Queue Management & Appointment Platform",
+  "description": "Standalone men's salon management app \u2014 booking, queue, billing, reports",
   "scripts": {
     "install:all": "cd server && npm install && cd ../client && npm install",
     "build": "cd client && npm install --include=dev && npm run build && cd ../server && npm install",
     "start": "cd server && node server.js",
     "dev:server": "cd server && npm run dev",
-    "dev:client": "cd client && npm run dev"
+    "dev:client": "cd client && npm run dev",
+    "setup": "cd server && npm run setup"
   },
   "engines": {
     "node": ">=18.0.0"

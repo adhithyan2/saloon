@@ -30,10 +30,6 @@ function isOriginAllowed(origin, env = process.env) {
   return corsOrigins(env).includes(String(origin).replace(/\/$/, ''));
 }
 
-function salonMode(env = process.env) {
-  return String(env.SALON_MODE || '').toLowerCase() === 'true';
-}
-
 function storageDriver(env = process.env) {
   return String(env.STORAGE_DRIVER || 'local').toLowerCase();
 }
@@ -63,4 +59,4 @@ function productionEnvProblems(env = process.env) {
   return problems;
 }
 
-module.exports = { corsOrigins, isOriginAllowed, salonMode, storageDriver, productionEnvProblems, parseList };
+module.exports = { corsOrigins, isOriginAllowed, storageDriver, productionEnvProblems, parseList };

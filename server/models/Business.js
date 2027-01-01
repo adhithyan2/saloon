@@ -35,12 +35,12 @@ const staffSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
+// Internal model name is Business (data-model stability); this document
+// is the one salon. See README 'Internal naming'.
 const businessSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   name: { type: String, required: true, trim: true },
   description: { type: String, default: '' },
-  category: { type: String, required: true, lowercase: true, trim: true },
-  subcategory: { type: String, default: '', lowercase: true, trim: true },
   address: { type: String, default: '' },
   city: { type: String, default: '' },
   state: { type: String, default: '' },
@@ -50,7 +50,7 @@ const businessSchema = new mongoose.Schema({
   coverImage: { type: String, default: '' },
   location: {
     type: { type: String, enum: ['Point'], default: 'Point' },
-    coordinates: { type: [Number] },
+    coordinates: { type: [Number], default: [0, 0] },
   },
   phone: { type: String, default: '' },
   email: { type: String, default: '' },
@@ -78,7 +78,7 @@ const businessSchema = new mongoose.Schema({
     advanceType: { type: String, enum: ['fixed', 'percentage'], default: 'fixed' },
     paymentMode: {
       type: String,
-      enum: ['online', 'pay_at_business', 'both'],
+      enum: ['online', 'pay_at_salon', 'both'],
       default: 'both',
     },
     upiId: { type: String, default: '' },
@@ -132,11 +132,6 @@ const businessSchema = new mongoose.Schema({
     type: String,
     enum: ['active', 'inactive', 'temporarily_closed'],
     default: 'active',
-  },
-  approvalStatus: {
-    type: String,
-    enum: ['pending', 'approved', 'rejected'],
-    default: 'approved',
   },
 }, { timestamps: true });
 
