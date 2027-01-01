@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main, 'salon/**']
+  pull_request:
+
+# No secrets are needed: the test suite runs in-process without a database.
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # Dependency audit: reported in the log. Non-blocking until the
+      # first green run on GitHub establishes the baseline; then remove
+      # continue-on-error to make high-severity findings fail CI.
+      - name: Dependency audit (server)
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+  client:
+    name: Client build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Build in salon mode
+        run: npm run build
+        env:
+          VITE_SALON_MODE: 'true'
+      - name: Dependency audit (client)
+        run: npm audit --audit-level=high
+        continue-on-error: true
